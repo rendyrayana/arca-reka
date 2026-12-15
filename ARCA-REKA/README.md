@@ -90,3 +90,24 @@ The app follows the designer's three steps, shown in the top bar (keys 1, 2, 3):
 `out/sessions/<scan>/` as you work, and on page close. Reloading restores them. *More options → Start over*
 keeps the old session as a backup folder. Deleting anchors, clearing a view, importing and resetting
 the timer show an **Undo** toast instead of a confirmation dialog. Press **?** for shortcuts.
+
+## 3D print kit
+
+*Review & export → 3D print* turns the segmentation into parts you can print and assemble.
+
+- **Solid parts.** The segmentation labels the surface, so the inside has to be split too. The scan
+  is closed into one solid, each interior point goes to the part whose surface is nearest, and the
+  solid is cut along those borders with exact mesh booleans (manifold3d). The outer surface keeps the
+  scan's full detail; only the hidden inner cut faces follow a grid (1.26 mm at 200 mm tall). Parts
+  never overlap and leave no gaps; loose crumbs at three-part corners join the part they touch.
+- **Joints.** For each touching pair, a round peg grows out of the bigger part and a socket
+  (peg + clearance) is cut into the smaller one, at the point of their shared face with the most room.
+  The peg is up to 8 mm across and is sized so the peg and a 1.2 mm socket wall stay inside the model
+  and clear of other parts. Pairs that only touch along a thin strip get no joint; the panel lists why.
+- **Settings.** Model height (default 200 mm), joints on or off, fit (0.1 / 0.2 / 0.3 mm clearance).
+- **Export.** STL per part in a ZIP (with a README listing every joint and part size) or one 3MF with
+  named parts. Units are millimetres.
+- *Show solid parts* swaps the Parts view to the printable solids, which also explode.
+
+On Barong at K = 13: 13 closed parts (part 12 is in 2 pieces), 29 joints on 38 contacts,
+783 cm³ at 200 mm, built in about 10 s. The segmentation and the paper's numbers are unchanged; the kit only reads the labels.

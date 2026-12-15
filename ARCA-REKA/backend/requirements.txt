@@ -6,3 +6,7 @@ pillow
 matplotlib
 fastapi
 uvicorn
+networkx
+manifold3d
+lxml
+scikit-image

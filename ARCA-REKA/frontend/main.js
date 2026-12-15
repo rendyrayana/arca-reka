@@ -22,6 +22,7 @@ const S = {
   undo: [], redo: [],
   workspace: '3d', viewsLoaded: false, savedLayers: [], unseen: null,
   explode: 0,
+  print: null, showSolid: false,   // printable kit from the server, and whether the parts pane shows it
 };
 const BASE = new THREE.Color('#d8d3ca');
 const PART = ['#8fb3d9','#e3a77a','#9fcf9a','#d79bb6','#c9c27a','#a6a0d6','#7fc4bf','#e0c39d',
@@ -66,7 +67,7 @@ const cursor = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48),
   new THREE.MeshBasicMaterial({ color: 0x1d1b18, depthTest: false, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
 cursor.renderOrder = 10; cursor.visible = false; scene.add(cursor);
 
-let meshObj = null, partsObj = null, linesA = null, linesB = null, colA = null, colB = null, dirty = false;
+let meshObj = null, partsObj = null, printObj = null, linesA = null, linesB = null, colA = null, colB = null, dirty = false;
 const lineMat = new LineMaterial({ vertexColors: true, linewidth: 1.5, worldUnits: false });
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
@@ -85,9 +86,11 @@ function renderFrame(w = view.clientWidth, h = view.clientHeight) {
   const panes = split ? [[0, w / 2, false], [w / 2, w / 2, true]] : [[0, w, !!(S.view === 'parts' && S.labels)]];
   renderer.setScissorTest(split);
   for (const [x, pw, parts] of panes) {
-    meshObj.visible = !parts; partsObj.visible = parts;
+    const solid = parts && S.showSolid && printObj;
+    meshObj.visible = !parts; partsObj.visible = parts && !solid;
+    if (printObj) printObj.visible = !!solid;
     if (linesA) linesA.visible = !parts;
-    if (linesB) linesB.visible = parts;
+    if (linesB) linesB.visible = parts && !solid;
     // narrow panes zoom out so the model keeps fitting across the width
     camera.aspect = pw / h; camera.zoom = Math.min(1, (pw / h) / 0.9) / (parts ? 1 + 0.9 * S.explode : 1); camera.updateProjectionMatrix();
     lineMat.resolution.set(pw * renderer.getPixelRatio(), h * renderer.getPixelRatio());
@@ -105,6 +108,7 @@ async function loadMesh(name) {
   S.V = new Float32Array(buf, 8, nV * 3);
   S.F = new Uint32Array(buf, 8 + nV * 12, nF * 3);
   S.nF = nF; S.mesh = name; S.labels = null; S.lastResult = null; S.stale = false;
+  clearPrint();
   S.explode = 0; $('explodeIn').value = 0; $('explodeVal').textContent = '0%';
   buildGeometry();
   buildAdjacency();
@@ -489,6 +493,7 @@ function applyExplode() {
   }
   partsObj.geometry.attributes.position.needsUpdate = true;
   partsObj.geometry.computeBoundingSphere();
+  explodePrint();
   buildOutlines();
 }
 
@@ -593,6 +598,7 @@ async function segment() {
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
     const d = await r.json();
     S.lastResult = d; S.labels = Int32Array.from(d.labels); S.stale = false;
+    clearPrint();
     applyExplode();
     setView(S.view === 'anchors' ? 'split' : S.view);
     renderResult(); renderMetrics(d); updateSteps(); scheduleSave();
@@ -774,6 +780,88 @@ $('projBtn').onclick = async () => {
   } catch (e) { toast('Could not apply: ' + e.message, { kind: 'error' }); }
   finally { btn.disabled = false; busy(''); }
 };
+
+// ---------------------------------------------------------------- 3D print kit
+// The server closes each part into a solid (interior split by nearest surface), adds pegs and
+// sockets, and keeps the kit for download. The parts pane can show those solids instead of shells.
+function clearPrint() {
+  S.print = null; S.showSolid = false;
+  if (printObj) { scene.remove(printObj); printObj.geometry.dispose(); printObj = null; }
+  renderPrint();
+}
+async function makePrint() {
+  if (!S.labels) return toast('Segment first', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
+  if (S.stale) toast('Anchors changed since the last segmentation: the kit uses the last result');
+  const body = { mesh: S.mesh, labels: Array.from(S.labels), height_mm: +$('printH').value,
+    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value };
+  $('printBtn').disabled = true; busy('Building solid parts and joints… (about 10 s)');
+  try {
+    const r = await fetch('/api/print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    clearPrint();
+    S.print = await r.json();
+    await loadPrintPreview();
+    S.showSolid = true; if (S.view === 'anchors') setView('parts');
+    renderPrint();
+    status(`Built ${S.print.parts.length} solid parts in ${S.print.seconds} s`);
+  } catch (e) { toast('Could not build the print kit: ' + e.message, { kind: 'error' }); }
+  finally { $('printBtn').disabled = false; busy(''); }
+}
+async function loadPrintPreview() {
+  const buf = await (await fetch(`/api/print/${S.print.token}/preview`)).arrayBuffer();
+  const [nV, nF] = new Uint32Array(buf, 0, 2);
+  const V = new Float32Array(buf, 8, nV * 3), F = new Uint32Array(buf, 8 + nV * 12, nF * 3);
+  const P = new Uint8Array(buf, 8 + nV * 12 + nF * 12, nF);
+  // parts share no vertices, so a part id per vertex is enough for colour and explode
+  const part = new Uint8Array(nV), col = new Float32Array(nV * 3);
+  for (let f = 0; f < nF; f++) for (let k = 0; k < 3; k++) part[F[3 * f + k]] = P[f];
+  for (let v = 0; v < nV; v++) { const c = partColor(part[v]); col[3 * v] = c.r; col[3 * v + 1] = c.g; col[3 * v + 2] = c.b; }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(V.slice(), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(new THREE.BufferAttribute(F.slice(), 1));
+  g.computeVertexNormals();
+  printObj = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, flatShading: true }));
+  printObj.visible = false; printObj.userData = { V0: V.slice(), part };
+  scene.add(printObj); explodePrint();
+}
+function explodePrint() {
+  if (!printObj) return;
+  const { V0, part } = printObj.userData, p = printObj.geometry.attributes.position.array;
+  const off = partOffsets();
+  if (!off) p.set(V0);
+  else for (let v = 0; v < part.length; v++) {
+    const l = 3 * part[v]; p[3 * v] = V0[3 * v] + off[l]; p[3 * v + 1] = V0[3 * v + 1] + off[l + 1]; p[3 * v + 2] = V0[3 * v + 2] + off[l + 2];
+  }
+  printObj.geometry.attributes.position.needsUpdate = true; printObj.geometry.computeBoundingSphere();
+}
+function renderPrint() {
+  const el = $('printResult');
+  if (!S.print) { el.innerHTML = ''; return; }
+  const R = S.print, ok = R.joints.filter(j => j.ok), skipped = R.joints.filter(j => !j.ok && j.pair);
+  const open = R.parts.filter(p => !p.watertight).length, multi = R.parts.filter(p => p.pieces > 1);
+  const vol = R.parts.reduce((t, p) => t + p.volume_cm3, 0);
+  el.innerHTML = `
+    <div class="headline ${open ? 'warn' : 'ok'}"><svg><use href="#i-${open ? 'warn' : 'check'}"/></svg>
+      <div><b>${R.parts.length} solid parts${$('jointChk').checked ? `, ${ok.length} joints` : ''}</b>
+      <span>${open ? `${open} part(s) not fully closed: check them in your slicer.` : 'Every part is closed and ready for a slicer.'}
+      ${multi.length ? ` Part ${multi.map(p => p.part).join(', ')} prints in ${multi.map(p => p.pieces).join('/')} pieces.` : ''}</span></div></div>
+    <div class="stats">
+      <div><b>${R.height_mm}</b><span>mm tall</span></div>
+      <div><b>${Math.round(vol)}</b><span>cm³ material</span></div>
+      <div><b>${R.voxel_mm}</b><span>mm inner cut grid</span></div></div>
+    <label class="check"><input type="checkbox" id="solidChk" ${S.showSolid ? 'checked' : ''}> Show solid parts in the Parts view</label>
+    <div class="dl">
+      <a class="btn" href="/api/print/${R.token}/kit.zip" download><svg class="ic"><use href="#i-download"/></svg>STL (.zip)</a>
+      <a class="btn" href="/api/print/${R.token}/kit.3mf" download><svg class="ic"><use href="#i-download"/></svg>3MF</a>
+    </div>
+    ${R.joints.length ? `<details class="more"><summary>Joints (${ok.length} of ${ok.length + skipped.length} contacts)</summary><ul class="jl">
+      ${ok.map(j => `<li><span>Part ${j.peg_on} → ${j.socket_in}</span><span class="muted">peg ⌀${j.diameter_mm} mm</span></li>`).join('')}
+      ${skipped.map(j => `<li><span>Parts ${j.pair[0]} / ${j.pair[1]}</span><span class="muted">${esc(j.why)}</span></li>`).join('')}
+    </ul></details>` : ''}`;
+  $('solidChk').onchange = e => { S.showSolid = e.target.checked; if (S.showSolid && S.view === 'anchors') setView('parts'); };
+}
+$('printBtn').onclick = makePrint;
 
 // ---------------------------------------------------------------- camera presets & figure tools
 function presetCamera(dir) {

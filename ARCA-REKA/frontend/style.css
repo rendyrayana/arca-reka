@@ -211,3 +211,13 @@ body.figure #toasts, body.figure #steps, body.figure .right, body.figure .scan .
 .seg.full button { padding: 5px 6px; }
 .exports li { grid-template-columns: auto 1fr; }
 .exports li .btn { white-space: nowrap; min-width: 140px; }
+
+/* 3D print */
+input.num { width: 72px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+#printResult { margin-top: 10px; }
+#printResult .stats { margin-top: 8px; }
+#printResult .dl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+#printResult .jl { max-height: 170px; overflow: auto; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; }
+#printResult .jl li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+#printResult .jl li .muted { text-align: right; }
+#printResult a.btn { text-decoration: none; color: inherit; justify-content: center; }

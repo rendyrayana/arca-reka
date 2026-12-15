@@ -264,4 +264,80 @@ def index():
     return FileResponse(FRONT / "index.html")
 
 
+# ------------------------------------------------------------------ 3D print kit
+from collections import OrderedDict
+import uuid
+from . import printing as pr
+
+PRINT_KITS: "OrderedDict[str, dict]" = OrderedDict()   # last few builds, in memory
+
+
+class PrintReq(BaseModel):
+    mesh: str
+    labels: list[int]
+    height_mm: float = 200.0
+    joints: bool = True
+    clearance_mm: float = 0.2
+
+
+@app.post("/api/print")
+def build_print(req: PrintReq):
+    m, _ = get_mesh(req.mesh)
+    L = np.asarray(req.labels)
+    if len(L) != len(m.faces):
+        raise HTTPException(400, f"labels has {len(L)} entries, the scan has {len(m.faces)} faces")
+    if not (20 <= req.height_mm <= 2000) or not (0 <= req.clearance_mm <= 1):
+        raise HTTPException(400, "height must be 20-2000 mm and clearance 0-1 mm")
+    st = pr.PrintSettings(height_mm=req.height_mm, joints=req.joints, clearance_mm=req.clearance_mm)
+    t = time.time()
+    try:
+        parts, report = pr.build_parts(m, L, st)
+    except RuntimeError as e:
+        raise HTTPException(422, str(e))
+    report["seconds"] = round(time.time() - t, 1)
+    token = uuid.uuid4().hex[:12]
+    PRINT_KITS[token] = {"parts": parts, "report": report, "stem": Path(req.mesh).stem.replace(" ", "_"),
+                         "st": st, "lo": np.asarray(m.vertices).min(0)}
+    while len(PRINT_KITS) > 3:
+        PRINT_KITS.popitem(last=False)
+    return {"token": token, **report}
+
+
+def _kit(token):
+    k = PRINT_KITS.get(token)
+    if k is None:
+        raise HTTPException(404, "print kit expired: make the printable parts again")
+    return k
+
+
+@app.get("/api/print/{token}/kit.zip")
+def print_zip(token: str):
+    k = _kit(token)
+    return Response(pr.export_zip(k["parts"], k["report"], k["stem"], k["st"]), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{k["stem"]}_print_kit.zip"'})
+
+
+@app.get("/api/print/{token}/kit.3mf")
+def print_3mf(token: str):
+    k = _kit(token)
+    return Response(pr.export_3mf(k["parts"], k["stem"]), media_type="model/3mf",
+                    headers={"Content-Disposition": f'attachment; filename="{k["stem"]}_print_kit.3mf"'})
+
+
+@app.get("/api/print/{token}/preview")
+def print_preview(token: str):
+    """All solid parts in the scan's own coordinates: uint32 nV, nF, float32 V, uint32 F, uint8 part per face."""
+    k = _kit(token)
+    s, lo = k["report"]["scale_mm_per_unit"], k["lo"]
+    Vs, Fs, P, off = [], [], [], 0
+    for p in k["parts"]:
+        Vs.append(np.asarray(p.mesh.vertices) / s + lo)
+        Fs.append(np.asarray(p.mesh.faces) + off)
+        P.append(np.full(len(p.mesh.faces), p.index, np.uint8))
+        off += len(p.mesh.vertices)
+    V, F, P = np.vstack(Vs).astype(np.float32), np.vstack(Fs).astype(np.uint32), np.concatenate(P)
+    head = np.array([len(V), len(F)], np.uint32).tobytes()
+    return Response(head + V.tobytes() + F.tobytes() + P.tobytes(), media_type="application/octet-stream")
+
+
 app.mount("/", StaticFiles(directory=FRONT), name="static")
