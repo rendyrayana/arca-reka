@@ -69,4 +69,4 @@ anchors.json, labels.json and a coloured PLY.
 - **Legibility at print size:** text size in pt = label px ÷ (image px per mm) ÷ 0.353.
   Labels in the saved PNG are 3.2% of the image height. For example, a 3000 × 2460 export printed
   170 mm wide has 79 px labels at 17.6 px/mm, which is about 12.7 pt (the legend is about 10 pt).
-  The 8 pt minimum holds down to roughly 110 mm print width.
+  The 8 pt minimum holds for the legend down to about 135 mm print width (titles: about 110 mm).
