@@ -98,16 +98,21 @@ the timer show an **Undo** toast instead of a confirmation dialog. Press **?** f
 - **Solid parts.** The segmentation labels the surface, so the inside has to be split too. The scan
   is closed into one solid, each interior point goes to the part whose surface is nearest, and the
   solid is cut along those borders with exact mesh booleans (manifold3d). The outer surface keeps the
-  scan's full detail; only the hidden inner cut faces follow a grid (1.26 mm at 200 mm tall). Parts
-  never overlap and leave no gaps; loose crumbs at three-part corners join the part they touch.
+  scan's full detail. The hidden faces where two parts meet are **one shared smooth surface**
+  (rounded over 1.5 / 3 / 5 mm, setting *Inner faces*), so the two sides mate closely. Thin strands
+  where three parts meet are folded into a neighbour, and every part comes out in one piece.
+  **Next to an anchor the cut is not smoothed**: it follows the segmentation's seam exactly, so the
+  kit cuts no more of any anchor than the segmentation does (checked on Barong: every anchor within
+  0.3 percentage points of the segmentation).
 - **Joints.** For each touching pair, a round peg grows out of the bigger part and a socket
   (peg + clearance) is cut into the smaller one, at the point of their shared face with the most room.
   The peg is up to 8 mm across and is sized so the peg and a 1.2 mm socket wall stay inside the model
   and clear of other parts. Pairs that only touch along a thin strip get no joint; the panel lists why.
-- **Settings.** Model height (default 200 mm), joints on or off, fit (0.1 / 0.2 / 0.3 mm clearance).
+- **Settings.** Model height (default 200 mm), joints on or off, fit (0.1 / 0.2 / 0.3 mm clearance), inner-face smoothing.
 - **Export.** STL per part in a ZIP (with a README listing every joint and part size) or one 3MF with
   named parts. Units are millimetres.
 - *Show solid parts* swaps the Parts view to the printable solids, which also explode.
 
-On Barong at K = 13: 13 closed parts (part 12 is in 2 pieces), 29 joints on 38 contacts,
-783 cm³ at 200 mm, built in about 10 s. The segmentation and the paper's numbers are unchanged; the kit only reads the labels.
+On Barong at K = 13: 13 closed one-piece parts, 30 joints, about 784 cm³ at 200 mm, built in about 11 s.
+Flat planar cuts were tried and dropped: on Barong only 11 of 37 contacts could be flat without
+crossing an anchor or splitting a part, because most contacts wrap around limbs. The segmentation and the paper's numbers are unchanged; the kit only reads the labels.

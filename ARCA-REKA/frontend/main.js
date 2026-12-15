@@ -793,7 +793,8 @@ async function makePrint() {
   if (!S.labels) return toast('Segment first', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
   if (S.stale) toast('Anchors changed since the last segmentation: the kit uses the last result');
   const body = { mesh: S.mesh, labels: Array.from(S.labels), height_mm: +$('printH').value,
-    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value };
+    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value, smooth_mm: +$('smoothIn').value,
+    anchor: Array.from(S.anchorOf) };
   $('printBtn').disabled = true; busy('Building solid parts and joints… (about 10 s)');
   try {
     const r = await fetch('/api/print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -849,7 +850,7 @@ function renderPrint() {
     <div class="stats">
       <div><b>${R.height_mm}</b><span>mm tall</span></div>
       <div><b>${Math.round(vol)}</b><span>cm³ material</span></div>
-      <div><b>${R.voxel_mm}</b><span>mm inner cut grid</span></div></div>
+      <div><b>${R.parts.filter(p => p.pieces === 1).length}/${R.parts.length}</b><span>parts in one piece</span></div></div>
     <label class="check"><input type="checkbox" id="solidChk" ${S.showSolid ? 'checked' : ''}> Show solid parts in the Parts view</label>
     <div class="dl">
       <a class="btn" href="/api/print/${R.token}/kit.zip" download><svg class="ic"><use href="#i-download"/></svg>STL (.zip)</a>

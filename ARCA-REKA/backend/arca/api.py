@@ -278,6 +278,8 @@ class PrintReq(BaseModel):
     height_mm: float = 200.0
     joints: bool = True
     clearance_mm: float = 0.2
+    smooth_mm: float = 3.0
+    anchor: list[int] | None = None     # anchor id per face (-1 none): cuts stay exact next to anchors
 
 
 @app.post("/api/print")
@@ -288,10 +290,12 @@ def build_print(req: PrintReq):
         raise HTTPException(400, f"labels has {len(L)} entries, the scan has {len(m.faces)} faces")
     if not (20 <= req.height_mm <= 2000) or not (0 <= req.clearance_mm <= 1):
         raise HTTPException(400, "height must be 20-2000 mm and clearance 0-1 mm")
-    st = pr.PrintSettings(height_mm=req.height_mm, joints=req.joints, clearance_mm=req.clearance_mm)
+    st = pr.PrintSettings(height_mm=req.height_mm, joints=req.joints, clearance_mm=req.clearance_mm,
+                         smooth_mm=min(max(req.smooth_mm, 0.0), 10.0))
     t = time.time()
     try:
-        parts, report = pr.build_parts(m, L, st)
+        A = np.asarray(req.anchor) if req.anchor is not None and len(req.anchor) == len(L) else None
+        parts, report = pr.build_parts(m, L, st, A)
     except RuntimeError as e:
         raise HTTPException(422, str(e))
     report["seconds"] = round(time.time() - t, 1)

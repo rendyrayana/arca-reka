@@ -3,7 +3,7 @@
 The segmentation labels surface faces. To print, the inside of the model must be split too:
 the scan is closed into one solid, every interior point goes to the part whose surface is nearest,
 and the solid is cut along those borders with exact mesh booleans. The outer surface keeps the
-scan's full detail; only the hidden inner cut faces follow a grid (about 1 mm at 200 mm tall).
+scan's full detail; the hidden inner cut faces are smooth shared surfaces, rounded over about 3 mm.
 
 Joints: for each pair of touching parts, a round peg grows out of the bigger part and a matching
 socket (peg + clearance) is cut into the smaller one, at the point of their shared inner face with
@@ -34,6 +34,7 @@ class PrintSettings:
     clearance_mm: float = 0.2    # socket radius and depth minus peg
     wall_mm: float = 1.2         # minimum material around a socket
     up_axis: int = 1
+    smooth_mm: float = 3.0       # how much the inner cut faces are smoothed (at print size)
     voxels: int = 160            # interior grid along the longest side (cut surfaces only)
 
 
@@ -242,7 +243,10 @@ def add_joints(Ms, sites, st: PrintSettings, scale: float):
 
 
 # ------------------------------------------------------------------ build + export
-def _volume_cells(V, F, labels, n_vox):
+GROW = 0.1
+
+
+def _volume_cells(V, F, labels, n_vox, sigma_vox=0.6, anchor=None):
     """Split space into one closed cell per part: every grid point goes to the part whose surface
     face is nearest (a Voronoi split by label). Two neighbouring cells meet in the same place
     (their smoothed indicators sum to 1); the small leftovers at triple junctions are resolved by
@@ -264,11 +268,43 @@ def _volume_cells(V, F, labels, n_vox):
     dist = np.linalg.norm(G - cen[idx], axis=1)
     inside = (((G - cen[idx]) * nrm[idx]).sum(1) < 0).reshape(lab.shape)
     depth = dist.reshape(lab.shape)
+    raw = lab.copy()
+    # next to an anchor the cut follows the segmentation exactly (no smoothing, no thinning)
+    near = np.zeros(lab.shape, bool)
+    if anchor is not None:
+        near = ((anchor[idx] >= 0) & (dist < 3 * h)).reshape(lab.shape)
+    # smooth every part's region, then give each point to the part with the most weight there:
+    # two neighbours meet where their smoothed weights are equal, one shared smooth face
+    ks = np.unique(labels)
+    from scipy.ndimage import binary_opening, generate_binary_structure
+    ball = generate_binary_structure(3, 1)
+    for _ in range(2):
+        Sm = np.stack([gaussian_filter((lab == k).astype(np.float32), sigma_vox) for k in ks])
+        order2 = np.argsort(Sm, axis=0)
+        best, second = order2[-1], order2[-2]
+        lab = ks[best]
+        # strands thinner than ~2 cells (where three parts meet) go to the next strongest part
+        thin = np.zeros(lab.shape, bool)
+        for i, k in enumerate(ks):
+            m_ = lab == k
+            thin |= m_ & ~binary_opening(m_, ball, iterations=1)
+        thin &= ~near
+        if not thin.any():
+            break
+        lab = np.where(thin, ks[second], lab)
+    Sm = np.stack([gaussian_filter((lab == k).astype(np.float32), sigma_vox) for k in ks])
+    for i, k in enumerate(ks):
+        Sm[i][near] = (raw[near] == k)
+    best = Sm.argmax(0)
+    lab = ks[best]
+    top2 = np.sort(Sm, axis=0)[-2:]
     cells = {}
-    for k in np.unique(labels):
-        ind = gaussian_filter((lab == k).astype(np.float32), 0.6)
-        ind = np.pad(ind, 1)
-        v, f, _, _ = marching_cubes(ind, 0.5, spacing=(h, h, h))   # neighbours meet exactly at 0.5
+    for i, k in enumerate(ks):
+        other = np.where(best == i, top2[0], top2[1])     # strongest other part at each point
+        g = np.pad(Sm[i] - other, 1, constant_values=-1)
+        # cut a little outside the balance line (about one cell) so that cells overlap instead of
+        # leaving thin gap tubes where three parts meet; build_parts gives overlaps to one part
+        v, f, _, _ = marching_cubes(g, -GROW, spacing=(h, h, h))
         m = trimesh.Trimesh(v + lo - h, f, process=False)
         m.merge_vertices()
         if m.volume < 0:
@@ -277,7 +313,7 @@ def _volume_cells(V, F, labels, n_vox):
     return cells, h, (lab, inside, depth, lo)
 
 
-def build_parts(mesh: trimesh.Trimesh, labels: np.ndarray, st: PrintSettings):
+def build_parts(mesh: trimesh.Trimesh, labels: np.ndarray, st: PrintSettings, anchor=None):
     V = np.asarray(mesh.vertices, float)
     F = np.asarray(mesh.faces, np.int64)
     labels = np.asarray(labels)
@@ -287,18 +323,20 @@ def build_parts(mesh: trimesh.Trimesh, labels: np.ndarray, st: PrintSettings):
     W = _to_manifold(cap_part(V, F))          # the whole scan as one closed solid
     if W is None:
         raise RuntimeError("the scan could not be closed into a solid")
-    cells, h, grid = _volume_cells(V, F, labels, st.voxels)
+    h0 = float(np.ptp(V, axis=0).max()) / st.voxels
+    anchor = None if anchor is None else np.asarray(anchor)
+    cells, h, grid = _volume_cells(V, F, labels, st.voxels, max(0.6, st.smooth_mm / scale / h0), anchor)
     order = sorted(cells)
     taken, Ms = None, {}
-    for i, k in enumerate(order):
-        if i == len(order) - 1:
-            P = W - taken if taken is not None else W     # the last part takes what is left
-        else:
-            P = W ^ cells[k]
-            if taken is not None:
-                P = P - taken
-            taken = P if taken is None else taken + P
+    for k in order:                                   # each part = model inside its own cell
+        P = W ^ cells[k]
+        if taken is not None:
+            P = P - taken                             # overlaps go to the earlier part
+        taken = P if taken is None else taken + P
         Ms[k] = P
+    # gaps where three cells meet: each leftover bit joins the part it sits closest to
+    rest = W - taken
+    Ms = _give_bits(Ms, [c for c in rest.decompose() if c.volume() > 1e-12])
     Ms, moved = _merge_slivers(Ms)
     joints = add_joints(Ms, _joint_sites(*grid[:3], grid[3], h), st, scale) if st.joints else []
     parts = [Part(k, _from_manifold(Ms[k])) for k in order]
@@ -315,6 +353,19 @@ def build_parts(mesh: trimesh.Trimesh, labels: np.ndarray, st: PrintSettings):
                      "size_mm": [round(float(x), 1) for x in m.extents]})
     return parts, {"scale_mm_per_unit": scale, "height_mm": st.height_mm, "voxel_mm": round(h * scale, 2),
                    "slivers_merged": moved, "parts": info, "joints": joints}
+
+
+def _give_bits(Ms, bits):
+    """Union each loose bit into the part with the nearest surface."""
+    from scipy.spatial import cKDTree
+    if not bits:
+        return Ms
+    trees = {k: cKDTree(np.asarray(M.to_mesh().vert_properties)[:, :3]) for k, M in Ms.items()}
+    for c in bits:
+        pts = np.asarray(c.to_mesh().vert_properties)[:, :3]
+        best = min((t.query(pts)[0].mean(), j) for j, t in trees.items())[1]
+        Ms[best] = Ms[best] + c
+    return Ms
 
 
 def _merge_slivers(Ms, keep=0.02):
