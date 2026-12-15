@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { setupViews } from './views.js';
+import { LineSegments2 } from './vendor/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from './vendor/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from './vendor/lines/LineMaterial.js';
 
 // ---------------------------------------------------------------- state
 // S.anchorOf (per face) is the source of truth; anchor face lists are derived from it.
@@ -44,7 +47,8 @@ const cursor = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48),
   new THREE.MeshBasicMaterial({ color: 0x1f1d1a, depthTest: false, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
 cursor.renderOrder = 10; cursor.visible = false; scene.add(cursor);
 
-let meshObj = null, lineObj = null, dirty = false;
+let meshObj = null, linesA = null, linesB = null, colA = null, colB = null, dirty = false;
+const lineMat = new LineMaterial({ vertexColors: true, linewidth: 1.5, worldUnits: false });
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
@@ -53,8 +57,26 @@ new ResizeObserver(resize).observe(view); resize();
 renderer.setAnimationLoop(() => {
   if (dirty) { dirty = false; recolor(); }
   tickTimer();
-  controls.update(); renderer.render(scene, camera);
+  controls.update(); renderFrame();
 });
+// one or two viewports (side by side shares the camera, so both halves rotate together)
+function renderFrame(w = view.clientWidth, h = view.clientHeight) {
+  if (!meshObj) { renderer.render(scene, camera); return; }
+  const split = S.view === 'split' && S.labels;
+  const panes = split ? [[0, w / 2, false], [w / 2, w / 2, true]] : [[0, w, !!(S.view === 'parts' && S.labels)]];
+  renderer.setScissorTest(split);
+  for (const [x, pw, parts] of panes) {
+    meshObj.geometry.setAttribute('color', parts ? colB : colA);
+    if (linesA) linesA.visible = !parts;
+    if (linesB) linesB.visible = parts;
+    // narrow panes zoom out so the model keeps fitting across the width
+    camera.aspect = pw / h; camera.zoom = Math.min(1, (pw / h) / 0.9); camera.updateProjectionMatrix();
+    lineMat.resolution.set(pw * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+    renderer.setViewport(x, 0, pw, h); renderer.setScissor(x, 0, pw, h);
+    renderer.render(scene, camera);
+  }
+  renderer.setScissorTest(false);
+}
 
 // ---------------------------------------------------------------- mesh
 async function loadMesh(name) {
@@ -84,7 +106,9 @@ function buildGeometry() {
   S.cen = cen;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(nF * 9), 3));
+  colA = new THREE.BufferAttribute(new Float32Array(nF * 9), 3);
+  colB = new THREE.BufferAttribute(new Float32Array(nF * 9), 3);
+  g.setAttribute('color', colA);
   g.computeVertexNormals();
   g.computeBoundingBox(); g.computeBoundingSphere();
   if (meshObj) { scene.remove(meshObj); meshObj.geometry.dispose(); }
@@ -96,7 +120,7 @@ function buildGeometry() {
   S.diag = r;
   setRadius(+$('radIn').value);
   controls.target.copy(c);
-  camera.position.set(c.x, c.y + r * 0.1, c.z + r * 2.1);
+  camera.position.set(c.x, c.y + r * 0.08, c.z + r * 1.55);
   camera.near = r / 100; camera.far = r * 20; camera.updateProjectionMatrix();
 }
 
@@ -250,7 +274,7 @@ function setMode(m) {
     : { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
   cursor.visible = false;
   el.style.cursor = m === 'orbit' ? 'grab' : 'crosshair';
-  if (m !== 'orbit' && S.view !== 'anchors' && S.workspace === '3d') setView('anchors');
+  if (m !== 'orbit' && S.view !== 'anchors' && S.workspace === '3d') setView('anchors');   // painting needs the single anchor view
   if (S.workspace === 'views') views.draw();
   S.timerOn = m !== 'orbit'; S.lastTick = performance.now();
   renderTimer();
@@ -297,49 +321,69 @@ function renderTimer() {
 }
 
 // ---------------------------------------------------------------- colouring
-function recolor() {
-  if (!meshObj) return;
-  const col = meshObj.geometry.attributes.color.array, c = new THREE.Color();
-  const showParts = S.view === 'parts' && S.labels;
+// Two colour sets: A = anchors, B = parts. Two outline sets to match. The render loop picks
+// one (single view) or both (side by side, scissored viewports sharing one camera).
+function fillColors(attr, parts) {
+  const col = attr.array, c = new THREE.Color();
   const ac = S.anchors.map(a => new THREE.Color(a.color).lerp(BASE, 0.15));
   for (let f = 0; f < S.nF; f++) {
     const a = S.anchorOf[f];
-    if (showParts) c.copy(partColor(S.labels[f]));
+    if (parts) c.copy(partColor(S.labels[f]));
     else if (a >= 0 && !S.anchors[a].hidden) c.copy(ac[a]);
     else c.copy(BASE);
     for (let k = 0; k < 9; k += 3) { col[9 * f + k] = c.r; col[9 * f + k + 1] = c.g; col[9 * f + k + 2] = c.b; }
   }
-  meshObj.geometry.attributes.color.needsUpdate = true;
-  buildOutlines(); renderLegend();
+  attr.needsUpdate = true;
+}
+function recolor() {
+  if (!meshObj) return;
+  fillColors(colA, false);
+  if (S.labels) fillColors(colB, true);
+  buildOutlines(); renderLegend(); renderPaneLabels();
 }
 
+function makeLines(pos, cols) {
+  const g = new LineSegmentsGeometry();
+  g.setPositions(new Float32Array(pos)); g.setColors(new Float32Array(cols));
+  const l = new LineSegments2(g, lineMat); l.renderOrder = 2; return l;
+}
 function buildOutlines() {
-  if (lineObj) { scene.remove(lineObj); lineObj.geometry.dispose(); lineObj = null; }
-  const P = S.edgePairs, V = S.V, pos = [], cols = [], c = new THREE.Color();
+  for (const l of [linesA, linesB]) if (l) { scene.remove(l); l.geometry.dispose(); }
+  linesA = linesB = null;
+  const P = S.edgePairs, V = S.V, c = new THREE.Color();
   const vis = i => i >= 0 && !S.anchors[i].hidden;
-  const parts = S.view === 'parts' && S.labels;
+  const A = { pos: [], col: [] }, B = { pos: [], col: [] };
+  const push = (o, e) => { for (const v of [P[e + 2], P[e + 3]]) { o.pos.push(V[3 * v], V[3 * v + 1], V[3 * v + 2]); o.col.push(c.r, c.g, c.b); } };
   for (let e = 0; e < P.length; e += 4) {
     const fa = P[e], fb = P[e + 1], aa = S.anchorOf[fa], ab = S.anchorOf[fb];
-    let draw = false;
-    if (S.outlines && aa !== ab && (vis(aa) || vis(ab))) {
-      c.set(S.anchors[vis(aa) ? aa : ab].color).multiplyScalar(parts ? 0.75 : 0.45); draw = true;
-    } else if (parts && S.labels[fa] !== S.labels[fb]) { c.set('#2a2724'); draw = true; }
-    if (!draw) continue;
-    for (const v of [P[e + 2], P[e + 3]]) { pos.push(V[3 * v], V[3 * v + 1], V[3 * v + 2]); cols.push(c.r, c.g, c.b); }
+    const anchorEdge = S.outlines && aa !== ab && (vis(aa) || vis(ab));
+    if (anchorEdge) { c.set(S.anchors[vis(aa) ? aa : ab].color).multiplyScalar(0.45); push(A, e); }
+    if (S.labels) {
+      if (anchorEdge) { c.set(S.anchors[vis(aa) ? aa : ab].color).multiplyScalar(0.8); push(B, e); }
+      else if (S.labels[fa] !== S.labels[fb]) { c.set('#2a2724'); push(B, e); }
+    }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-  lineObj = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true }));
-  scene.add(lineObj);
+  if (A.pos.length) { linesA = makeLines(A.pos, A.col); scene.add(linesA); }
+  if (B.pos.length) { linesB = makeLines(B.pos, B.col); scene.add(linesB); }
 }
 
+function partsShown() { return S.labels && (S.view === 'parts' || S.view === 'split'); }
 function renderLegend() {
   const el = $('legend');
-  if (S.view !== 'parts' || !S.labels) { el.innerHTML = ''; return; }
+  if (!partsShown() || S.workspace !== '3d') { el.innerHTML = ''; return; }
   const K = Math.max(...S.labels) + 1;
-  el.innerHTML = Array.from({ length: K }, (_, k) =>
-    `<span><i class="sw" style="background:#${partColor(k).getHexString()}"></i>Part ${k + 1}</span>`).join('');
+  el.innerHTML = `<b>Parts</b>` + Array.from({ length: K }, (_, k) =>
+    `<span><i class="sw" style="background:#${partColor(k).getHexString()}"></i>${k + 1}</span>`).join('');
+}
+function paneTitles() {
+  const nA = S.anchors.filter(a => !a.hidden).length, K = S.labels ? Math.max(...S.labels) + 1 : 0;
+  return { a: `Anchors (${nA})`, b: `Parts (K = ${K})` };
+}
+function renderPaneLabels() {
+  const t = paneTitles(), split = S.view === 'split' && S.labels;
+  $('paneA').textContent = S.view === 'parts' && S.labels ? t.b : t.a;
+  $('paneB').textContent = t.b; $('paneB').hidden = !split;
+  $('paneA').classList.toggle('half', !!split);
 }
 
 // ---------------------------------------------------------------- segment
@@ -359,7 +403,7 @@ async function segment() {
     const d = await r.json();
     S.lastResult = d; S.labels = Int32Array.from(d.labels); S.stale = false;
     if (S.mode !== 'orbit') setMode('orbit');
-    setView('parts'); renderMetrics(d); renderAnchorList();
+    setView(S.view === 'anchors' ? 'split' : S.view); renderMetrics(d); renderAnchorList();
     status(`Segmented into ${K} parts · ${d.metrics.seconds.toFixed(2)} s compute, ${((performance.now() - t0) / 1000).toFixed(1)} s total`);
   } catch (e) { status('Error: ' + e.message); }
   finally { btn.disabled = false; $('busy').hidden = true; }
@@ -387,7 +431,7 @@ function anchorsJson() {
     ...(S.unseen ? { unseen_faces: S.unseen } : {}) };
 }
 function exportPly() {
-  const col = meshObj.geometry.attributes.color.array, nV = S.V.length / 3;
+  const col = (partsShown() ? colB : colA).array, nV = S.V.length / 3;
   const out = [`ply\nformat ascii 1.0\nelement vertex ${nV}\nproperty float x\nproperty float y\nproperty float z\n` +
     `element face ${S.nF}\nproperty list uchar int vertex_indices\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n`];
   for (let v = 0; v < nV; v++) out.push(`${S.V[3 * v]} ${S.V[3 * v + 1]} ${S.V[3 * v + 2]}\n`);
@@ -395,7 +439,7 @@ function exportPly() {
     const r = Math.round(col[9 * f] * 255), g = Math.round(col[9 * f + 1] * 255), b = Math.round(col[9 * f + 2] * 255);
     out.push(`3 ${S.F[3 * f]} ${S.F[3 * f + 1]} ${S.F[3 * f + 2]} ${r} ${g} ${b}\n`);
   }
-  download(`${stem()}_${S.view}.ply`, out.join(''), 'application/octet-stream');
+  download(`${stem()}_${partsShown() ? 'parts' : 'anchors'}.ply`, out.join(''), 'application/octet-stream');
 }
 
 // ---------------------------------------------------------------- ui wiring
@@ -468,6 +512,48 @@ $('projBtn').onclick = async () => {
   } catch (e) { status('Error: ' + e.message); }
   finally { btn.disabled = false; $('busy').hidden = true; $('busy').textContent = 'Segmenting…'; }
 };
+
+// ---------------------------------------------------------------- camera presets & figure tools
+function presetCamera(dir) {
+  const bb = meshObj.geometry.boundingBox, c = bb.getCenter(new THREE.Vector3()), r = S.diag;
+  const d = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], three: [0.55, 0.25, 0.8] }[dir];
+  const v = new THREE.Vector3(...d).normalize().multiplyScalar(r * 1.55);
+  controls.target.copy(c); camera.position.copy(c).add(v); camera.up.set(0, 1, 0); controls.update();
+}
+document.querySelectorAll('#camBar button').forEach(b => b.onclick = () => presetCamera(b.dataset.cam));
+$('lineW').oninput = e => { lineMat.linewidth = +e.target.value; $('lineWVal').textContent = (+e.target.value).toFixed(1) + ' px'; };
+$('uiScale').onchange = e => document.documentElement.style.setProperty('--ui', e.target.value);
+$('figChk').onchange = e => document.body.classList.toggle('figure', e.target.checked);
+
+// high-resolution PNG of the 3D view, with pane titles and the part legend drawn in
+async function savePng(scale = 3) {
+  const w = view.clientWidth, h = view.clientHeight, pr = renderer.getPixelRatio(), lw = lineMat.linewidth;
+  renderer.setPixelRatio(scale); renderer.setSize(w, h, false); lineMat.linewidth = lw * scale / pr;
+  renderFrame(w, h);
+  const img = renderer.domElement, W = img.width, H = img.height;
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const x = out.getContext('2d'); x.drawImage(img, 0, 0);
+  renderer.setPixelRatio(pr); renderer.setSize(w, h, false); lineMat.linewidth = lw;
+  const fs = Math.round(H * 0.032), t = paneTitles(), split = S.view === 'split' && S.labels;
+  x.font = `600 ${fs}px -apple-system, Helvetica, Arial, sans-serif`; x.fillStyle = '#1f1d1a'; x.textBaseline = 'top';
+  const titles = split ? [[t.a, 0], [t.b, W / 2]] : [[partsShown() ? t.b : t.a, 0]];
+  for (const [s_, x0] of titles) x.fillText(s_, x0 + fs, fs);
+  if (split) { x.strokeStyle = '#d6d0c6'; x.lineWidth = Math.max(1, scale); x.beginPath(); x.moveTo(W / 2, fs); x.lineTo(W / 2, H - fs); x.stroke(); }
+  if (partsShown()) {
+    const K = Math.max(...S.labels) + 1, sw = Math.round(fs * 0.8), cols = Math.ceil(K / 2), cw = fs * 2.6;
+    const lx = W - cols * cw - fs, ly = H - 2 * (fs * 1.3) - fs;
+    x.font = `${Math.round(fs * 0.8)}px -apple-system, Helvetica, Arial, sans-serif`;
+    for (let k = 0; k < K; k++) {
+      const cx = lx + (k % cols) * cw, cy = ly + Math.floor(k / cols) * fs * 1.3;
+      x.fillStyle = '#' + partColor(k).getHexString(); x.fillRect(cx, cy, sw, sw);
+      x.fillStyle = '#1f1d1a'; x.fillText(String(k + 1), cx + sw + fs * 0.3, cy);
+    }
+  }
+  const a = document.createElement('a'); a.href = out.toDataURL('image/png');
+  a.download = `${stem()}_${S.view}_${W}x${H}.png`; a.click();
+  status(`Saved ${W}×${H} PNG`);
+}
+$('savePng').onclick = () => savePng(+$('pngScale').value);
 
 setMode('orbit');
 const list = await (await fetch('/api/meshes')).json();

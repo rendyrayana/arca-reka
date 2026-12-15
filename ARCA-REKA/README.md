@@ -55,3 +55,16 @@ anchors.json, labels.json and a coloured PLY.
   For Barong's draft layers this gives 94.2% / 88.5% coverage and matches `barong_anchors_eval.npy`
   on all but 3 faces (differences come from the matplotlib version).
 - **Save PNGs** downloads the four layers.
+
+## Figure 6 (M5)
+
+- **View → Side by side** shows anchors (left) and parts (right) with one shared camera. This is the
+  default view after segmenting.
+- **Camera buttons** (bottom left): Front, Back, Left, Right and ¾.
+- **Figure panel:**
+  - outline thickness in screen pixels;
+  - panel text scale (100–175%);
+  - **Figure mode**, which hides help text, file buttons and the camera bar;
+  - **Save 3D view PNG** at ×2–×4 resolution, with pane titles and the part legend drawn into the image.
+- **Legibility at print size:** text is legible when 1 pt ≥ (image width in px) / (print width in mm × 2.83).
+  For example, a 3000 px image printed at 170 mm has 31 px labels, which is about 9 pt.

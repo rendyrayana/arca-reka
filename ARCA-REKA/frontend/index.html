@@ -32,6 +32,7 @@
     <div class="seg" id="viewSeg">
       <button data-v="anchors" class="on">Anchors</button>
       <button data-v="parts">Parts</button>
+      <button data-v="split">Side by side</button>
     </div>
     <label class="check"><input type="checkbox" id="outlineChk" checked> Anchor outlines</label>
   </section>
@@ -50,7 +51,7 @@
     </div>
     <label class="check"><input type="checkbox" id="protectChk" checked> Don't paint over other anchors</label>
     <div id="paintHint" class="muted"></div>
-    <div class="muted">Keys: B brush · E eraser · V orbit · [ ] size · ⌘/Ctrl+Z undo. Right-drag rotates while painting.</div>
+    <div class="muted hint">Keys: B brush · E eraser · V orbit · [ ] size · ⌘/Ctrl+Z undo. Right-drag rotates while painting.</div>
   </section>
 
   <section>
@@ -75,6 +76,30 @@
   </section>
 
   <section>
+    <h2>Figure</h2>
+    <div class="row slider">
+      <label for="lineW">Outlines</label>
+      <input id="lineW" type="range" min="0.5" max="5" step="0.5" value="1.5">
+      <span id="lineWVal" class="fc">1.5 px</span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label for="uiScale">Panel text</label>
+      <select id="uiScale">
+        <option value="1">100%</option><option value="1.25">125%</option>
+        <option value="1.5">150%</option><option value="1.75">175%</option>
+      </select>
+      <label class="check" style="margin:0"><input type="checkbox" id="figChk"> Figure mode</label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="savePng">Save 3D view PNG</button>
+      <select id="pngScale" title="Resolution multiplier">
+        <option value="2">×2</option><option value="3" selected>×3</option><option value="4">×4</option>
+      </select>
+    </div>
+    <div class="muted hint">Figure mode hides help text and file buttons. For print, set panel text so labels are ≥ 8 pt at the printed width.</div>
+  </section>
+
+  <section class="files">
     <h2>Files</h2>
     <div class="btns">
       <button id="impBtn">Import anchors…</button>
@@ -86,6 +111,12 @@
   </section>
 </aside>
 <main id="view">
+  <div id="paneA" class="pane-title"></div>
+  <div id="paneB" class="pane-title right" hidden></div>
+  <div id="camBar">
+    <button data-cam="front">Front</button><button data-cam="back">Back</button>
+    <button data-cam="left">Left</button><button data-cam="right">Right</button><button data-cam="three" title="Three-quarter view">¾</button>
+  </div>
   <div id="views2d" hidden>
     <div class="vbar">
       <div class="seg" id="viewTabs">
