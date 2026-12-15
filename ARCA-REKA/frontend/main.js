@@ -20,6 +20,7 @@ const S = {
   paintSeconds: 0, timerOn: false, lastTick: 0,
   undo: [], redo: [],
   workspace: '3d', viewsLoaded: false, unseen: null,
+  explode: 0,           // exploded-view factor for the parts mesh
 };
 const BASE = new THREE.Color('#d8d3ca');
 const PART = ['#8fb3d9','#e3a77a','#9fcf9a','#d79bb6','#c9c27a','#a6a0d6','#7fc4bf','#e0c39d',
@@ -47,7 +48,7 @@ const cursor = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48),
   new THREE.MeshBasicMaterial({ color: 0x1f1d1a, depthTest: false, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
 cursor.renderOrder = 10; cursor.visible = false; scene.add(cursor);
 
-let meshObj = null, linesA = null, linesB = null, colA = null, colB = null, dirty = false;
+let meshObj = null, partsObj = null, linesA = null, linesB = null, colA = null, colB = null, dirty = false;
 const lineMat = new LineMaterial({ vertexColors: true, linewidth: 1.5, worldUnits: false });
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
@@ -66,11 +67,11 @@ function renderFrame(w = view.clientWidth, h = view.clientHeight) {
   const panes = split ? [[0, w / 2, false], [w / 2, w / 2, true]] : [[0, w, !!(S.view === 'parts' && S.labels)]];
   renderer.setScissorTest(split);
   for (const [x, pw, parts] of panes) {
-    meshObj.geometry.setAttribute('color', parts ? colB : colA);
+    meshObj.visible = !parts; partsObj.visible = parts;
     if (linesA) linesA.visible = !parts;
     if (linesB) linesB.visible = parts;
     // narrow panes zoom out so the model keeps fitting across the width
-    camera.aspect = pw / h; camera.zoom = Math.min(1, (pw / h) / 0.9); camera.updateProjectionMatrix();
+    camera.aspect = pw / h; camera.zoom = Math.min(1, (pw / h) / 0.9) / (parts ? 1 + 0.9 * S.explode : 1); camera.updateProjectionMatrix();
     lineMat.resolution.set(pw * renderer.getPixelRatio(), h * renderer.getPixelRatio());
     renderer.setViewport(x, 0, pw, h); renderer.setScissor(x, 0, pw, h);
     renderer.render(scene, camera);
@@ -85,7 +86,7 @@ async function loadMesh(name) {
   const [nV, nF] = new Uint32Array(buf, 0, 2);
   S.V = new Float32Array(buf, 8, nV * 3);
   S.F = new Uint32Array(buf, 8 + nV * 12, nF * 3);
-  S.nF = nF; S.mesh = name; S.labels = null; S.lastResult = null; S.undo = []; S.redo = [];
+  S.nF = nF; S.mesh = name; S.labels = null; S.explode = 0; $('explodeIn').value = 0; $('explodeVal').textContent = '0%'; S.lastResult = null; S.undo = []; S.redo = [];
   buildGeometry();
   buildAdjacency();
   $('meshInfo').textContent = `${nV.toLocaleString()} vertices · ${nF.toLocaleString()} faces`;
@@ -111,11 +112,21 @@ function buildGeometry() {
   g.setAttribute('color', colA);
   g.computeVertexNormals();
   g.computeBoundingBox(); g.computeBoundingSphere();
-  if (meshObj) { scene.remove(meshObj); meshObj.geometry.dispose(); }
-  meshObj = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+  // parts mesh: own positions (moved apart in the exploded view), own colours, shared normals
+  const gB = new THREE.BufferGeometry();
+  gB.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3));
+  gB.setAttribute('normal', g.attributes.normal);
+  gB.setAttribute('color', colB);
+  gB.computeBoundingSphere();
+  S.pos0 = pos;
+  for (const o of [meshObj, partsObj]) if (o) { scene.remove(o); o.geometry.dispose(); }
+  const mat = new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.85, metalness: 0, flatShading: true,
-    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-  scene.add(meshObj);
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  // parts are open shells: show their inside too, so separated pieces read as solid
+  const matB = mat.clone(); matB.side = THREE.DoubleSide;
+  meshObj = new THREE.Mesh(g, mat); partsObj = new THREE.Mesh(gB, matB); partsObj.visible = false;
+  scene.add(meshObj, partsObj);
   const bb = g.boundingBox, c = bb.getCenter(new THREE.Vector3()), r = bb.getSize(new THREE.Vector3()).length();
   S.diag = r;
   setRadius(+$('radIn').value);
@@ -335,6 +346,38 @@ function fillColors(attr, parts) {
   }
   attr.needsUpdate = true;
 }
+// exploded view: each part moves away from the model centre along (part centroid - centre)
+function partOffsets() {
+  if (!S.labels || !S.explode) return null;
+  const K = Math.max(...S.labels) + 1, sum = new Float64Array(K * 3), n = new Float64Array(K), C = S.cen;
+  let mx = 0, my = 0, mz = 0;
+  for (let f = 0; f < S.nF; f++) {
+    const l = S.labels[f]; n[l]++;
+    sum[3 * l] += C[3 * f]; sum[3 * l + 1] += C[3 * f + 1]; sum[3 * l + 2] += C[3 * f + 2];
+    mx += C[3 * f]; my += C[3 * f + 1]; mz += C[3 * f + 2];
+  }
+  mx /= S.nF; my /= S.nF; mz /= S.nF;
+  const off = new Float32Array(K * 3);
+  for (let l = 0; l < K; l++) if (n[l]) {
+    off[3 * l] = (sum[3 * l] / n[l] - mx) * S.explode;
+    off[3 * l + 1] = (sum[3 * l + 1] / n[l] - my) * S.explode;
+    off[3 * l + 2] = (sum[3 * l + 2] / n[l] - mz) * S.explode;
+  }
+  return off;
+}
+function applyExplode() {
+  if (!partsObj) return;
+  const off = partOffsets(), p = partsObj.geometry.attributes.position.array, p0 = S.pos0;
+  if (!off) p.set(p0);
+  else for (let f = 0; f < S.nF; f++) {
+    const l = S.labels[f], ox = off[3 * l], oy = off[3 * l + 1], oz = off[3 * l + 2];
+    for (let k = 9 * f; k < 9 * f + 9; k += 3) { p[k] = p0[k] + ox; p[k + 1] = p0[k + 1] + oy; p[k + 2] = p0[k + 2] + oz; }
+  }
+  partsObj.geometry.attributes.position.needsUpdate = true;
+  partsObj.geometry.computeBoundingSphere();
+  buildOutlines();
+}
+
 function recolor() {
   if (!meshObj) return;
   fillColors(colA, false);
@@ -353,14 +396,21 @@ function buildOutlines() {
   const P = S.edgePairs, V = S.V, c = new THREE.Color();
   const vis = i => i >= 0 && !S.anchors[i].hidden;
   const A = { pos: [], col: [] }, B = { pos: [], col: [] };
-  const push = (o, e) => { for (const v of [P[e + 2], P[e + 3]]) { o.pos.push(V[3 * v], V[3 * v + 1], V[3 * v + 2]); o.col.push(c.r, c.g, c.b); } };
+  const off = partOffsets();
+  const push = (o, e, f) => {
+    const l = off && f !== undefined ? 3 * S.labels[f] : -1;
+    const ox = l >= 0 ? off[l] : 0, oy = l >= 0 ? off[l + 1] : 0, oz = l >= 0 ? off[l + 2] : 0;
+    for (const v of [P[e + 2], P[e + 3]]) { o.pos.push(V[3 * v] + ox, V[3 * v + 1] + oy, V[3 * v + 2] + oz); o.col.push(c.r, c.g, c.b); }
+  };
+  // parts pane: when exploded, a cut edge belongs to both pieces, so draw it on each
+  const pushB = (e, fa, fb) => { push(B, e, fa); if (off && S.labels[fa] !== S.labels[fb]) push(B, e, fb); };
   for (let e = 0; e < P.length; e += 4) {
     const fa = P[e], fb = P[e + 1], aa = S.anchorOf[fa], ab = S.anchorOf[fb];
     const anchorEdge = S.outlines && aa !== ab && (vis(aa) || vis(ab));
     if (anchorEdge) { c.set(S.anchors[vis(aa) ? aa : ab].color).multiplyScalar(0.45); push(A, e); }
     if (S.labels) {
-      if (anchorEdge) { c.set(S.anchors[vis(aa) ? aa : ab].color).multiplyScalar(0.8); push(B, e); }
-      else if (S.labels[fa] !== S.labels[fb]) { c.set('#2a2724'); push(B, e); }
+      if (anchorEdge) { c.set(S.anchors[vis(aa) ? aa : ab].color).multiplyScalar(0.8); pushB(e, fa, fb); }
+      else if (S.labels[fa] !== S.labels[fb]) { c.set('#2a2724'); pushB(e, fa, fb); }
     }
   }
   if (A.pos.length) { linesA = makeLines(A.pos, A.col); scene.add(linesA); }
@@ -402,6 +452,7 @@ async function segment() {
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
     const d = await r.json();
     S.lastResult = d; S.labels = Int32Array.from(d.labels); S.stale = false;
+    applyExplode();
     if (S.mode !== 'orbit') setMode('orbit');
     setView(S.view === 'anchors' ? 'split' : S.view); renderMetrics(d); renderAnchorList();
     status(`Segmented into ${K} parts · ${d.metrics.seconds.toFixed(2)} s compute, ${((performance.now() - t0) / 1000).toFixed(1)} s total`);
@@ -521,6 +572,12 @@ function presetCamera(dir) {
   controls.target.copy(c); camera.position.copy(c).add(v); camera.up.set(0, 1, 0); controls.update();
 }
 document.querySelectorAll('#camBar button').forEach(b => b.onclick = () => presetCamera(b.dataset.cam));
+let explodeRaf = 0;
+$('explodeIn').oninput = e => {
+  S.explode = +e.target.value; $('explodeVal').textContent = Math.round(S.explode * 100) + '%';
+  if (S.labels && S.view === 'anchors') setView('parts');
+  cancelAnimationFrame(explodeRaf); explodeRaf = requestAnimationFrame(applyExplode);
+};
 $('lineW').oninput = e => { lineMat.linewidth = +e.target.value; $('lineWVal').textContent = (+e.target.value).toFixed(1) + ' px'; };
 $('uiScale').onchange = e => document.documentElement.style.setProperty('--ui', e.target.value);
 $('figChk').onchange = e => document.body.classList.toggle('figure', e.target.checked);
