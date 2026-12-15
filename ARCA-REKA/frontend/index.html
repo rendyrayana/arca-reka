@@ -33,6 +33,23 @@
   </section>
 
   <section>
+    <h2>Paint anchors <span class="timer-wrap" title="Time spent in paint/erase mode (for designer-effort reporting)">⏱ <span id="timer">00:00</span> <button id="timerReset" class="link">reset</button></span></h2>
+    <div class="seg" id="modeSeg">
+      <button data-m="orbit" title="Rotate the view (V)">Orbit</button>
+      <button data-m="paint" title="Brush (B). Right-drag rotates, Alt erases">Brush</button>
+      <button data-m="erase" title="Eraser (E)">Eraser</button>
+    </div>
+    <div class="row slider">
+      <label for="radIn">Size</label>
+      <input id="radIn" type="range" min="0.5" max="10" step="0.5" value="2">
+      <span id="radVal" class="fc"></span>
+    </div>
+    <label class="check"><input type="checkbox" id="protectChk" checked> Don't paint over other anchors</label>
+    <div id="paintHint" class="muted"></div>
+    <div class="muted">Keys: B brush · E eraser · V orbit · [ ] size · ⌘/Ctrl+Z undo. Right-drag rotates while painting.</div>
+  </section>
+
+  <section>
     <h2>Segment</h2>
     <div class="row">
       <label for="kIn">Parts K</label>
@@ -47,6 +64,10 @@
   <section class="grow">
     <h2>Anchors <span id="anchorCount" class="muted"></span></h2>
     <ul id="anchorList"></ul>
+    <div class="btns" style="margin-top:8px">
+      <button id="addAnchor">+ New anchor</button>
+      <button id="clearAll">Clear all</button>
+    </div>
   </section>
 
   <section>

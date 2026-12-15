@@ -30,3 +30,14 @@ cd backend && ../.venv/bin/python -m uvicorn arca.api:app --port 8765
 Open http://localhost:8765. It loads the scan and its saved anchors. Set K and press Segment
 (about 0.7 s for Barong). You can switch between the anchor and part views and export
 anchors.json, labels.json and a coloured PLY.
+
+## Painting anchors (M3)
+
+- **+ New anchor** adds an anchor and switches to the Brush. Click a row to make it the active anchor.
+  Click a name to rename it, the swatch to recolour it, ● to hide or show it and × to delete it.
+- **Brush (B)** and **Eraser (E)**: left-drag paints. The brush spreads only over connected surface within
+  its radius, so it doesn't bleed through thin parts. Right-drag rotates, `[` and `]` change the size,
+  ⌘/Ctrl+Z undoes and Shift+⌘/Ctrl+Z redoes.
+- **Don't paint over other anchors** is on by default.
+- **Timer (⏱):** counts time spent in Brush or Eraser mode while the tab is visible. It is saved as
+  `paint_seconds` in anchors.json (for manuscript Section 7.4).
