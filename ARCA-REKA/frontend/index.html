@@ -10,139 +10,226 @@
 </script>
 </head>
 <body>
-<aside id="panel">
-  <header>
-    <h1>ARCA-REKA</h1>
-    <p class="sub">Anchor-guided segmentation</p>
-  </header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-orbit" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 1-7.4 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3 4.5 4.6 9l4.4-1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14.5 4.5 19.5 9.5 11 18l-5-5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M6 13c-2 1-2.5 3.5-3 6 2.5-.5 5-1 6-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8.5 19.5h11M4.8 14.8l9.4-9.4a1.5 1.5 0 0 1 2.1 0l3.3 3.3a1.5 1.5 0 0 1 0 2.1l-8.3 8.3a1.5 1.5 0 0 1-1 .4H9.6a1.5 1.5 0 0 1-1-.4l-3.8-3.8a1.5 1.5 0 0 1 0-2.1zM9 10.5l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4.5 12H15a5 5 0 0 1 0 10h-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5M19.5 12H9a5 5 0 0 0 0 10h2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6a9.6 9.6 0 0 1 1.4-.1C18 5.9 21.5 12 21.5 12a17 17 0 0 1-2.6 3.4M6.2 7.4C3.9 9.2 2.5 12 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.3-1.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2" fill="currentColor"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
 
-  <section>
-    <label class="row">Scan
-      <select id="meshSel"></select>
-    </label>
-    <div id="meshInfo" class="muted"></div>
-  </section>
+<header id="top">
+  <div class="brand"><span class="mark"></span>ARCA-REKA</div>
+  <div class="scan">
+    <select id="meshSel" title="Scan"></select>
+    <span id="meshInfo" class="muted"></span>
+  </div>
+  <nav id="steps">
+    <button data-step="mark"><i>1</i>Mark anchors</button>
+    <span class="chev"></span>
+    <button data-step="segment"><i>2</i>Segment</button>
+    <span class="chev"></span>
+    <button data-step="review"><i>3</i>Review &amp; export</button>
+  </nav>
+  <div class="right">
+    <span id="saveState" class="save" title="Your work is saved automatically">Saved</span>
+    <span id="timerChip" class="chip" title="Painting time (counts while the brush or eraser is active)"><svg class="ic"><use href="#i-clock"/></svg><span id="timer">00:00</span></span>
+    <button id="helpBtn" class="icon-btn" title="Keyboard shortcuts (?)">?</button>
+  </div>
+</header>
 
-  <section>
-    <h2>View</h2>
-    <div class="seg" id="wsSeg" style="margin-bottom:8px">
-      <button data-w="3d" class="on">3D model</button>
-      <button data-w="views">Four views</button>
-    </div>
-    <div class="seg" id="viewSeg">
-      <button data-v="anchors" class="on">Anchors</button>
-      <button data-v="parts">Parts</button>
-      <button data-v="split">Side by side</button>
-    </div>
-    <label class="check"><input type="checkbox" id="outlineChk" checked> Anchor outlines</label>
-    <div class="row slider" title="Pull the parts apart (parts view)">
-      <label for="explodeIn">Explode</label>
-      <input id="explodeIn" type="range" min="0" max="1.5" step="0.05" value="0">
-      <span id="explodeVal" class="fc">0%</span>
-    </div>
-  </section>
+<div id="app">
+  <aside id="panel">
+    <!-- step 1 ------------------------------------------------------------------>
+    <div class="step" data-step="mark">
+      <div class="ph">
+        <h2>Anchors</h2>
+        <button id="addAnchor" class="btn primary sm">+ New anchor</button>
+      </div>
+      <p class="lead">Mark the features that must not be cut. Each feature gets its own colour.</p>
+      <ul id="anchorList"></ul>
 
-  <section>
-    <h2>Paint anchors <span class="timer-wrap" title="Time spent in paint/erase mode (for designer-effort reporting)">⏱ <span id="timer">00:00</span> <button id="timerReset" class="link">reset</button></span></h2>
-    <div class="seg" id="modeSeg">
-      <button data-m="orbit" title="Rotate the view (V)">Orbit</button>
-      <button data-m="paint" title="Brush (B). Right-drag rotates, Alt erases">Brush</button>
-      <button data-m="erase" title="Eraser (E)">Eraser</button>
+      <div class="group">
+        <h3>Paint on</h3>
+        <div class="seg full" id="wsSeg">
+          <button data-w="3d" class="on">3D model</button>
+          <button data-w="views">Four views</button>
+        </div>
+        <label class="check"><input type="checkbox" id="protectChk" checked> Don't paint over other anchors</label>
+        <label class="check"><input type="checkbox" id="outlineChk" checked> Show anchor outlines</label>
+      </div>
+
+      <details class="more">
+        <summary>More options</summary>
+        <div class="stack">
+          <button id="impBtn" class="btn">Import anchors.json…</button>
+          <input id="impFile" type="file" accept=".json" hidden>
+          <button id="clearAll" class="btn">Remove all anchors</button>
+          <button id="timerReset" class="btn">Reset painting timer</button>
+          <button id="startOver" class="btn danger" title="Keeps the current work as a backup, then reloads the artifact's original anchors">Start over…</button>
+        </div>
+      </details>
+
+      <div class="next"><span></span><button class="btn primary" data-goto="segment">Next: Segment →</button></div>
     </div>
-    <div class="row slider">
+
+    <!-- step 2 ------------------------------------------------------------------>
+    <div class="step" data-step="segment" hidden>
+      <h2>Segment</h2>
+      <p class="lead">Split the scan into printable parts without cutting through the anchors.</p>
+      <div class="field">
+        <label for="kIn">Number of parts</label>
+        <div class="stepper">
+          <button id="kDec" aria-label="Fewer parts">−</button>
+          <input id="kIn" type="number" min="2" max="40" value="13">
+          <button id="kInc" aria-label="More parts">+</button>
+        </div>
+        <span id="kHint" class="hint">Recommended: 11–14</span>
+      </div>
+      <button id="segBtn" class="btn primary block lg">Segment</button>
+      <div id="result"></div>
+      <details class="more" id="evalDetails">
+        <summary>Evaluation details (as in the paper)</summary>
+        <div id="metrics"><p class="muted">Segment to see the numbers.</p></div>
+        <label class="check"><input type="checkbox" id="baseChk"> Baseline: segment without anchors</label>
+      </details>
+      <div class="next"><button class="btn ghost" data-goto="mark">← Anchors</button><button class="btn primary" data-goto="review">Next: Review →</button></div>
+    </div>
+
+    <!-- step 3 ------------------------------------------------------------------>
+    <div class="step" data-step="review" hidden>
+      <h2>Review &amp; export</h2>
+      <div class="group" style="border-top:0;margin-top:6px">
+        <h3>Show</h3>
+        <div class="seg full" id="viewSeg">
+          <button data-v="anchors">Anchors</button>
+          <button data-v="parts">Parts</button>
+          <button data-v="split">Side by side</button>
+        </div>
+        <div class="row slider" title="Pull the parts apart">
+          <label for="explodeIn">Explode</label>
+          <input id="explodeIn" type="range" min="0" max="1.5" step="0.05" value="0">
+          <span id="explodeVal" class="val">0%</span>
+        </div>
+        <div class="row slider">
+          <label for="lineW">Outlines</label>
+          <input id="lineW" type="range" min="0" max="5" step="0.5" value="1.5">
+          <span id="lineWVal" class="val">1.5 px</span>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>Export</h3>
+        <ul class="exports">
+          <li><button id="expAnch" class="btn"><svg class="ic"><use href="#i-download"/></svg>anchors.json</button><span>Anchor faces, colours, painting time</span></li>
+          <li><button id="expLab" class="btn"><svg class="ic"><use href="#i-download"/></svg>labels.json</button><span>Part label per face, settings</span></li>
+          <li><button id="expPly" class="btn"><svg class="ic"><use href="#i-download"/></svg>Coloured PLY</button><span>Mesh coloured as shown</span></li>
+          <li><button id="savePngs" class="btn"><svg class="ic"><use href="#i-download"/></svg>Four-view layers</button><span>The painted PNGs (if any)</span></li>
+        </ul>
+      </div>
+
+      <div class="group">
+        <h3>Figure image</h3>
+        <div class="row">
+          <button id="savePng" class="btn"><svg class="ic"><use href="#i-download"/></svg>Save image</button>
+          <select id="pngScale" title="Resolution">
+            <option value="2">×2</option><option value="3" selected>×3</option><option value="4">×4</option>
+          </select>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label for="uiScale">Panel text</label>
+          <select id="uiScale">
+            <option value="1">100%</option><option value="1.25">125%</option>
+            <option value="1.5">150%</option><option value="1.75">175%</option>
+          </select>
+          <label class="check inline"><input type="checkbox" id="figChk"> Figure mode</label>
+        </div>
+        <p class="hint">Figure mode hides help and controls for a clean screenshot. The saved image includes titles and the part legend.</p>
+      </div>
+      <div class="next"><button class="btn ghost" data-goto="segment">← Segment</button><span></span></div>
+    </div>
+  </aside>
+
+  <main id="view">
+    <div id="paneA" class="pane-title"></div>
+    <div id="paneB" class="pane-title right" hidden></div>
+
+    <div id="tools" class="float">
+      <button data-m="orbit" class="tool" title="Rotate view (V)"><svg><use href="#i-orbit"/></svg></button>
+      <button data-m="paint" class="tool" title="Brush (B)"><svg><use href="#i-brush"/></svg></button>
+      <button data-m="erase" class="tool" title="Eraser (E)"><svg><use href="#i-eraser"/></svg></button>
+      <span class="sep"></span>
+      <button id="undoBtn" class="tool" title="Undo (⌘/Ctrl+Z)"><svg><use href="#i-undo"/></svg></button>
+      <button id="redoBtn" class="tool" title="Redo (⇧⌘/Ctrl+Z)"><svg><use href="#i-redo"/></svg></button>
+    </div>
+    <div id="brushBar" class="float" hidden>
+      <span id="brushSwatch" class="dot"></span>
+      <span id="brushName"></span>
+      <span class="sep"></span>
       <label for="radIn">Size</label>
       <input id="radIn" type="range" min="0.5" max="10" step="0.5" value="2">
-      <span id="radVal" class="fc"></span>
+      <span id="radVal" class="val"></span>
     </div>
-    <label class="check"><input type="checkbox" id="protectChk" checked> Don't paint over other anchors</label>
-    <div id="paintHint" class="muted"></div>
-    <div class="muted hint">Keys: B brush · E eraser · V orbit · [ ] size · ⌘/Ctrl+Z undo. Right-drag rotates while painting.</div>
-  </section>
 
-  <section>
-    <h2>Segment</h2>
-    <div class="row">
-      <label for="kIn">Parts K</label>
-      <input id="kIn" type="number" min="2" max="40" value="13">
-      <button id="segBtn" class="primary">Segment</button>
+    <div id="camBar" class="float">
+      <button data-cam="front">Front</button><button data-cam="back">Back</button>
+      <button data-cam="left">Left</button><button data-cam="right">Right</button><button data-cam="three" title="Three-quarter view">¾</button>
     </div>
-    <label class="check"><input type="checkbox" id="baseChk"> Baseline (ignore anchors)</label>
-    <div id="status" class="muted">Rule R4: K = 11–14</div>
-    <div id="metrics"></div>
-  </section>
+    <div id="legend" class="float"></div>
+    <div id="emptyCard" class="float card" hidden>
+      <h3>Start by marking an anchor</h3>
+      <p>Anchors are the features that must stay whole: a face, a hand, a wing.</p>
+      <button class="btn primary" id="emptyAdd">+ New anchor</button>
+    </div>
 
-  <section class="grow">
-    <h2>Anchors <span id="anchorCount" class="muted"></span></h2>
-    <ul id="anchorList"></ul>
-    <div class="btns" style="margin-top:8px">
-      <button id="addAnchor">+ New anchor</button>
-      <button id="clearAll">Clear all</button>
-    </div>
-  </section>
-
-  <section>
-    <h2>Figure</h2>
-    <div class="row slider">
-      <label for="lineW">Outlines</label>
-      <input id="lineW" type="range" min="0.5" max="5" step="0.5" value="1.5">
-      <span id="lineWVal" class="fc">1.5 px</span>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <label for="uiScale">Panel text</label>
-      <select id="uiScale">
-        <option value="1">100%</option><option value="1.25">125%</option>
-        <option value="1.5">150%</option><option value="1.75">175%</option>
-      </select>
-      <label class="check" style="margin:0"><input type="checkbox" id="figChk"> Figure mode</label>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <button id="savePng">Save 3D view PNG</button>
-      <select id="pngScale" title="Resolution multiplier">
-        <option value="2">×2</option><option value="3" selected>×3</option><option value="4">×4</option>
-      </select>
-    </div>
-    <div class="muted hint">Figure mode hides help text and file buttons. For print, set panel text so labels are ≥ 8 pt at the printed width.</div>
-  </section>
-
-  <section class="files">
-    <h2>Files</h2>
-    <div class="btns">
-      <button id="impBtn">Import anchors…</button>
-      <input id="impFile" type="file" accept=".json" hidden>
-      <button id="expAnch">anchors.json</button>
-      <button id="expLab">labels.json</button>
-      <button id="expPly">Coloured PLY</button>
-    </div>
-  </section>
-</aside>
-<main id="view">
-  <div id="paneA" class="pane-title"></div>
-  <div id="paneB" class="pane-title right" hidden></div>
-  <div id="camBar">
-    <button data-cam="front">Front</button><button data-cam="back">Back</button>
-    <button data-cam="left">Left</button><button data-cam="right">Right</button><button data-cam="three" title="Three-quarter view">¾</button>
-  </div>
-  <div id="views2d" hidden>
-    <div class="vbar">
-      <div class="seg" id="viewTabs">
-        <button data-view="front" class="on">Front</button>
-        <button data-view="back">Back</button>
-        <button data-view="left">Left</button>
-        <button data-view="right">Right</button>
+    <div id="views2d" hidden>
+      <div class="vbar">
+        <div class="seg" id="viewTabs">
+          <button data-view="front" class="on">Front</button>
+          <button data-view="back">Back</button>
+          <button data-view="left">Left</button>
+          <button data-view="right">Right</button>
+        </div>
+        <label class="op">Paint opacity <input id="layerOpacity" type="range" min="0.2" max="1" step="0.05" value="0.85"></label>
+        <span class="spacer"></span>
+        <button id="draftBtn" class="btn" hidden title="Load the artifact's saved *_anchors.png layers">Load draft layers</button>
+        <button id="clearView" class="btn">Clear this view</button>
+        <button id="projBtn" class="btn primary">Apply to 3D model →</button>
       </div>
-      <label class="op">Layer <input id="layerOpacity" type="range" min="0.2" max="1" step="0.05" value="0.85"></label>
-      <span class="spacer"></span>
-      <button id="draftBtn" hidden title="Load the artifact's saved *_anchors.png layers">Load draft layers</button>
-      <button id="clearView">Clear view</button>
-      <button id="savePngs" title="Download the four layers as PNG">Save PNGs</button>
-      <button id="projBtn" class="primary">Project to mesh →</button>
+      <div class="stagewrap"><canvas id="stage"></canvas></div>
+      <div id="viewsInfo" class="float note">Paint each anchor in every view where it is visible. Scroll to zoom, right-drag to pan.</div>
     </div>
-    <div class="stagewrap"><canvas id="stage"></canvas></div>
-    <div id="viewsInfo" class="vinfo">Paint each anchor in every view where it is visible. Wheel zooms, right-drag pans.</div>
+
+    <div id="toasts"></div>
+    <div id="busy" class="float" hidden><span class="spin"></span><span id="busyText">Working…</span></div>
+  </main>
+</div>
+
+<div id="helpModal" class="modal" hidden>
+  <div class="card">
+    <h3>Keyboard shortcuts</h3>
+    <table>
+      <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>Mark anchors · Segment · Review</td></tr>
+      <tr><td><kbd>B</kbd></td><td>Brush</td></tr>
+      <tr><td><kbd>E</kbd></td><td>Eraser (or hold <kbd>Alt</kbd> while painting)</td></tr>
+      <tr><td><kbd>V</kbd> / <kbd>Esc</kbd></td><td>Rotate view</td></tr>
+      <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Brush size</td></tr>
+      <tr><td><kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo (add <kbd>⇧</kbd> to redo)</td></tr>
+      <tr><td>Right-drag</td><td>Rotate while painting (pan in four views)</td></tr>
+      <tr><td>Scroll</td><td>Zoom</td></tr>
+      <tr><td><kbd>?</kbd></td><td>This help</td></tr>
+    </table>
+    <div class="next"><span></span><button class="btn primary" id="helpClose">Close</button></div>
   </div>
-  <div id="legend"></div>
-  <div id="busy" hidden>Segmenting…</div>
-</main>
+</div>
 <script type="module" src="main.js"></script>
 </body>
 </html>

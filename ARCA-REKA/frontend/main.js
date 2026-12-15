@@ -9,43 +9,61 @@ import { LineMaterial } from './vendor/lines/LineMaterial.js';
 // S.anchorOf (per face) is the source of truth; anchor face lists are derived from it.
 const S = {
   mesh: null, V: null, F: null, nF: 0,
-  anchors: [],          // {name, color, hidden, core_rings}
+  anchors: [],          // {name, color, hidden, core_rings, count}
   anchorOf: null,       // Int32Array per face, -1 none
   active: -1,           // anchor being painted
+  hover: -1,            // anchor highlighted from the list
   labels: null, lastResult: null, stale: false,
-  view: 'anchors', outlines: true, method: 'mesh',
+  step: 'mark', view: 'anchors', outlines: true, method: 'mesh',
   mode: 'orbit',        // 'orbit' | 'paint' | 'erase'
   radius: 0.02,         // brush radius, world units (set relative to model size on load)
   protect: true,        // painting does not overwrite other anchors
   paintSeconds: 0, timerOn: false, lastTick: 0,
   undo: [], redo: [],
-  workspace: '3d', viewsLoaded: false, unseen: null,
-  explode: 0,           // exploded-view factor for the parts mesh
+  workspace: '3d', viewsLoaded: false, savedLayers: [], unseen: null,
+  explode: 0,
 };
 const BASE = new THREE.Color('#d8d3ca');
 const PART = ['#8fb3d9','#e3a77a','#9fcf9a','#d79bb6','#c9c27a','#a6a0d6','#7fc4bf','#e0c39d',
   '#b5b5b5','#d98c8c','#93b98a','#c4a3c9','#8ec1e0','#e6d27f','#a8907a','#7f9fb8','#cfa0a0','#9bc7a8',
   '#b9a4d8','#d6b48c'];
-// default colours for new anchors (Barong key first, then extras)
 const ANCHOR_COLORS = ['#FF0000','#00C000','#0000FF','#FFFF00','#FF00FF','#00FFFF','#FF8000','#8000FF',
   '#008080','#804000','#FF0080','#80FF00','#0080FF','#800000','#008000','#000080','#808000','#800080'];
 const partColor = k => new THREE.Color(PART[k % PART.length]).multiplyScalar(k >= PART.length ? 0.8 : 1);
 const $ = id => document.getElementById(id);
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const enc = encodeURIComponent;
+
+// ---------------------------------------------------------------- toasts
+function toast(msg, { action, kind, ms = 3500 } = {}) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (kind ? ' ' + kind : '');
+  el.innerHTML = `<span>${esc(msg)}</span>`;
+  if (action) {
+    const b = document.createElement('button'); b.textContent = action.label;
+    b.onclick = () => { action.fn(); el.remove(); }; el.appendChild(b); ms = Math.max(ms, 6000);
+  }
+  $('toasts').appendChild(el);
+  while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
+  setTimeout(() => el.remove(), ms);
+}
+const status = msg => toast(msg, { ms: 2500 });
+function busy(text) { $('busyText').textContent = text; $('busy').hidden = !text; }
 
 // ---------------------------------------------------------------- three setup
 const view = $('view');
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(window.devicePixelRatio);
-view.appendChild(renderer.domElement);
+view.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#f4f2ee');
+scene.background = new THREE.Color('#f3f1ed');
 const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 100);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8070, 1.6));
 const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(1, 2, 3); camera.add(key); scene.add(camera);
 const cursor = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48),
-  new THREE.MeshBasicMaterial({ color: 0x1f1d1a, depthTest: false, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
+  new THREE.MeshBasicMaterial({ color: 0x1d1b18, depthTest: false, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
 cursor.renderOrder = 10; cursor.visible = false; scene.add(cursor);
 
 let meshObj = null, partsObj = null, linesA = null, linesB = null, colA = null, colB = null, dirty = false;
@@ -79,22 +97,30 @@ function renderFrame(w = view.clientWidth, h = view.clientHeight) {
   renderer.setScissorTest(false);
 }
 
-// ---------------------------------------------------------------- mesh
+// ---------------------------------------------------------------- mesh + session loading
 async function loadMesh(name) {
-  status('Loading ' + name + '…');
-  const buf = await (await fetch('/api/mesh/' + encodeURIComponent(name))).arrayBuffer();
+  busy('Loading ' + name + '…');
+  const buf = await (await fetch('/api/mesh/' + enc(name))).arrayBuffer();
   const [nV, nF] = new Uint32Array(buf, 0, 2);
   S.V = new Float32Array(buf, 8, nV * 3);
   S.F = new Uint32Array(buf, 8 + nV * 12, nF * 3);
-  S.nF = nF; S.mesh = name; S.labels = null; S.explode = 0; $('explodeIn').value = 0; $('explodeVal').textContent = '0%'; S.lastResult = null; S.undo = []; S.redo = [];
+  S.nF = nF; S.mesh = name; S.labels = null; S.lastResult = null; S.stale = false;
+  S.explode = 0; $('explodeIn').value = 0; $('explodeVal').textContent = '0%';
   buildGeometry();
   buildAdjacency();
-  $('meshInfo').textContent = `${nV.toLocaleString()} vertices · ${nF.toLocaleString()} faces`;
-  const d = await (await fetch('/api/anchors/' + encodeURIComponent(name))).json();
-  setAnchors(d);
-  S.viewsLoaded = false; if (S.workspace === 'views') await enterViews();
-  $('metrics').innerHTML = '';
-  status(S.anchors.length ? 'Loaded saved anchors' : 'No anchors yet: add one and paint');
+  $('meshInfo').textContent = `${nF.toLocaleString()} faces`;
+  const d = await (await fetch('/api/session/' + enc(name))).json();
+  if (d.exists) {
+    setAnchors(d); S.savedLayers = d.layers || [];
+    if (d.K) $('kIn').value = d.K;
+    status('Restored your last session');
+  } else {
+    setAnchors(await (await fetch('/api/anchors/' + enc(name))).json()); S.savedLayers = [];
+  }
+  S.viewsLoaded = false;
+  renderResult(); updateKHint(); updateSteps();
+  busy('');
+  if (S.workspace === 'views') await enterViews();
 }
 
 function buildGeometry() {
@@ -127,12 +153,11 @@ function buildGeometry() {
   const matB = mat.clone(); matB.side = THREE.DoubleSide;
   meshObj = new THREE.Mesh(g, mat); partsObj = new THREE.Mesh(gB, matB); partsObj.visible = false;
   scene.add(meshObj, partsObj);
-  const bb = g.boundingBox, c = bb.getCenter(new THREE.Vector3()), r = bb.getSize(new THREE.Vector3()).length();
-  S.diag = r;
+  const bb = g.boundingBox;
+  S.center = bb.getCenter(new THREE.Vector3()); S.diag = bb.getSize(new THREE.Vector3()).length();
   setRadius(+$('radIn').value);
-  controls.target.copy(c);
-  camera.position.set(c.x, c.y + r * 0.08, c.z + r * 1.55);
-  camera.near = r / 100; camera.far = r * 20; camera.updateProjectionMatrix();
+  camera.near = S.diag / 100; camera.far = S.diag * 20;
+  presetCamera('front');
 }
 
 // edge pairs (outlines) + face neighbour lists (brush flood fill)
@@ -152,13 +177,46 @@ function buildAdjacency() {
   S.nbPtr = deg; S.nb = nb;
 }
 
+// ---------------------------------------------------------------- autosave
+let saveTimer = 0, saving = false, savePending = false;
+function setSaveState(t, cls = '') { const el = $('saveState'); el.textContent = t; el.className = 'save ' + cls; }
+function scheduleSave(delay = 1200) {
+  clearTimeout(saveTimer); setSaveState('Unsaved changes', 'saving');
+  saveTimer = setTimeout(saveNow, delay);
+}
+async function saveNow() {
+  if (!S.mesh) return;
+  if (saving) { savePending = true; return; }
+  saving = true; setSaveState('Saving…', 'saving');
+  try {
+    const body = { ...anchorsJson(), K: +$('kIn').value, saved_at: new Date().toISOString() };
+    let r = await fetch('/api/session/' + enc(S.mesh), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(r.statusText);
+    if (S.viewsLoaded) {
+      const layers = await views.takeChanged();
+      for (const [v, data] of Object.entries(layers)) {
+        r = await fetch(`/api/session/${enc(S.mesh)}/layer/${v}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) });
+        if (!r.ok) throw new Error(r.statusText);
+      }
+    }
+    setSaveState('Saved');
+  } catch (e) { setSaveState('Not saved: retrying', 'error'); setTimeout(() => scheduleSave(0), 5000); }
+  finally { saving = false; if (savePending) { savePending = false; saveNow(); } }
+}
+// on close: flush the latest anchors + timer in one beacon (layers are saved as they change)
+window.addEventListener('pagehide', () => {
+  if (!S.mesh) return;
+  const body = JSON.stringify({ ...anchorsJson(), K: +$('kIn').value, saved_at: new Date().toISOString() });
+  navigator.sendBeacon('/api/session/' + enc(S.mesh), new Blob([body], { type: 'application/json' }));
+});
+
 // ---------------------------------------------------------------- anchors
 function setAnchors(d) {
-  S.anchors = (d.anchors || []).map(a => ({ name: a.name, color: a.color, hidden: false, core_rings: a.core_rings ?? null }));
+  S.anchors = (d.anchors || []).map(a => ({ name: a.name, color: a.color, hidden: !!a.hidden, core_rings: a.core_rings ?? null }));
   S.anchorOf = new Int32Array(S.nF).fill(-1);
   (d.anchors || []).forEach((a, i) => { for (const f of a.faces) if (f >= 0 && f < S.nF) S.anchorOf[f] = i; });
-  S.method = d.method || 'mesh'; S.paintSeconds = d.paint_seconds || 0;
-  S.active = S.anchors.length ? 0 : -1;
+  S.method = d.method || 'mesh'; S.paintSeconds = d.paint_seconds || 0; S.unseen = d.unseen_faces || null;
+  S.active = S.anchors.length ? Math.min(d.active ?? 0, S.anchors.length - 1) : -1;
   S.undo = []; S.redo = [];
   countFaces(); renderAnchorList(); recolor(); renderTimer();
 }
@@ -172,49 +230,91 @@ function facesOf(i) {
   for (let f = 0; f < S.nF; f++) if (S.anchorOf[f] === i) out.push(f);
   return out;
 }
+function anchorsChanged() { markStale(); countFaces(); renderAnchorList(); recolor(); updateSteps(); scheduleSave(); }
+
 function addAnchor() {
+  if (S.step !== 'mark') setStep('mark');
   const used = new Set(S.anchors.map(a => a.color.toUpperCase()));
   const color = ANCHOR_COLORS.find(c => !used.has(c)) || '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
-  S.anchors.push({ name: `anchor ${S.anchors.length + 1}`, color, hidden: false, core_rings: null, count: 0 });
+  S.anchors.push({ name: `Anchor ${S.anchors.length + 1}`, color, hidden: false, core_rings: null, count: 0 });
   S.active = S.anchors.length - 1;
   if (S.mode === 'orbit') setMode('paint');
-  renderAnchorList();
+  renderAnchorList(); scheduleSave();
   const inp = $('anchorList').querySelectorAll('.nm')[S.active]; inp?.focus(); inp?.select();
 }
 function deleteAnchor(i) {
-  if (S.anchors[i].count && !confirm(`Delete "${S.anchors[i].name}" (${S.anchors[i].count} faces)?`)) return;
+  const name = S.anchors[i].name;
   pushUndo();
-  if (S.viewsLoaded) views.erasePixels(S.anchors[i].color);
+  const patch = S.viewsLoaded ? views.erasePixels(S.anchors[i].color) : [];
   for (let f = 0; f < S.nF; f++) { const a = S.anchorOf[f]; if (a === i) S.anchorOf[f] = -1; else if (a > i) S.anchorOf[f] = a - 1; }
   S.anchors.splice(i, 1);
   S.active = Math.min(S.active, S.anchors.length - 1);
-  markStale(); countFaces(); renderAnchorList(); recolor();
+  anchorsChanged();
+  toast(`Deleted “${name}”`, { action: { label: 'Undo', fn: () => { restore(S.undo, S.redo); if (patch.length) views.restorePatch(patch); } } });
 }
 
 function renderAnchorList() {
   const ul = $('anchorList'); ul.innerHTML = '';
-  const per = (!S.stale && S.lastResult?.metrics?.per_anchor_cut_pct) || {};
+  if (S.hover >= 0) { S.hover = -1; dirty = true; }   // the hovered row is gone
   S.anchors.forEach((a, i) => {
     const li = document.createElement('li');
     li.className = (a.hidden ? 'hidden ' : '') + (i === S.active ? 'active' : '');
-    const cut = per[a.name];
-    li.innerHTML = `<input type="color" class="sw" value="${a.color.toLowerCase()}" title="Colour">
-      <input class="nm" value="${a.name.replace(/"/g, '&quot;')}" title="Click to select, edit to rename">
-      <span class="fc">${(a.count || 0).toLocaleString()}${cut !== undefined ? ` · <span class="cut ${cut > 5 ? 'bad' : ''}">${cut.toFixed(1)}%</span>` : ''}</span>
-      <span class="acts"><button class="eye" title="Hide/show">${a.hidden ? '○' : '●'}</button><button class="del" title="Delete">×</button></span>`;
-    li.onclick = e => { if (e.target.tagName !== 'BUTTON' && e.target.type !== 'color') { S.active = i; markActive(); } };
-    li.querySelector('.nm').onchange = e => { a.name = e.target.value.trim() || a.name; };
-    li.querySelector('.sw').oninput = e => { const old = a.color; a.color = e.target.value.toUpperCase(); if (S.viewsLoaded) views.recolorPixels(old, a.color); dirty = true; };
-    li.querySelector('.eye').onclick = () => { a.hidden = !a.hidden; renderAnchorList(); recolor(); };
+    li.innerHTML = `<input type="color" class="sw" value="${a.color.toLowerCase()}" title="Change colour">
+      <input class="nm" value="${esc(a.name)}" title="Double-click to rename" readonly>
+      <span class="fc">${(a.count || 0).toLocaleString()}</span>
+      <span class="acts">
+        <button class="mini foc" title="Show on model"><svg><use href="#i-target"/></svg></button>
+        <button class="mini eye" title="${a.hidden ? 'Show' : 'Hide'}"><svg><use href="#i-${a.hidden ? 'eye-off' : 'eye'}"/></svg></button>
+        <button class="mini del" title="Delete"><svg><use href="#i-trash"/></svg></button>
+      </span>`;
+    const nm = li.querySelector('.nm');
+    li.onclick = e => { if (!e.target.closest('button') && e.target.type !== 'color') { S.active = i; markActive(); } };
+    li.onmouseenter = () => { S.hover = i; dirty = true; };
+    li.onmouseleave = () => { S.hover = -1; dirty = true; };
+    nm.ondblclick = () => { nm.readOnly = false; nm.select(); };
+    nm.onblur = () => { nm.readOnly = true; };
+    nm.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') nm.blur(); };
+    nm.onchange = () => { a.name = nm.value.trim() || a.name; nm.value = a.name; updateBrushBar(); scheduleSave(); };
+    li.querySelector('.sw').oninput = e => { const old = a.color; a.color = e.target.value.toUpperCase(); if (S.viewsLoaded) views.recolorPixels(old, a.color); dirty = true; updateBrushBar(); scheduleSave(); };
+    li.querySelector('.foc').onclick = () => focusAnchor(i);
+    li.querySelector('.eye').onclick = () => { a.hidden = !a.hidden; renderAnchorList(); recolor(); scheduleSave(); };
     li.querySelector('.del').onclick = () => deleteAnchor(i);
     ul.appendChild(li);
   });
-  $('anchorCount').textContent = S.anchors.length ? `(${S.anchors.length})` : '';
-  $('paintHint').textContent = S.active >= 0 ? `Painting: ${S.anchors[S.active].name}` : 'Add an anchor to paint';
+  if (!S.anchors.length) ul.innerHTML = '<li class="empty" style="cursor:default">No anchors yet. Add one to start painting.</li>';
+  $('emptyCard').hidden = !!S.anchors.length || S.step !== 'mark' || S.workspace !== '3d';
+  updateBrushBar();
 }
 function markActive() {
   [...$('anchorList').children].forEach((li, j) => li.classList.toggle('active', j === S.active));
-  $('paintHint').textContent = S.active >= 0 ? `Painting: ${S.anchors[S.active].name}` : 'Add an anchor to paint';
+  updateBrushBar(); scheduleSave(3000);
+}
+function updateBrushBar() {
+  const show = S.step === 'mark' && S.mode !== 'orbit';
+  $('brushBar').hidden = !show;
+  const a = S.anchors[S.active];
+  $('brushSwatch').style.background = S.mode === 'erase' ? 'transparent' : (a ? a.color : 'transparent');
+  $('brushName').textContent = S.mode === 'erase'
+    ? (S.protect && a ? `Erasing ${a.name}` : 'Erasing')
+    : (a ? a.name : 'Add an anchor first');
+}
+
+// focus the camera on one anchor (centroid, seen from its average outward direction)
+function focusAnchor(i) {
+  const fs = facesOf(i); if (!fs.length) return status('This anchor has no faces yet');
+  const c = new THREE.Vector3(), n = new THREE.Vector3(), C = S.cen, P = S.pos0;
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), fn = new THREE.Vector3();
+  for (const f of fs) {
+    c.x += C[3 * f]; c.y += C[3 * f + 1]; c.z += C[3 * f + 2];
+    e1.set(P[9 * f + 3] - P[9 * f], P[9 * f + 4] - P[9 * f + 1], P[9 * f + 5] - P[9 * f + 2]);
+    e2.set(P[9 * f + 6] - P[9 * f], P[9 * f + 7] - P[9 * f + 1], P[9 * f + 8] - P[9 * f + 2]);
+    n.add(fn.crossVectors(e1, e2));
+  }
+  c.divideScalar(fs.length);
+  if (n.lengthSq() < 1e-12) n.copy(camera.position).sub(controls.target);
+  n.normalize();
+  controls.target.copy(c); camera.position.copy(c).addScaledVector(n, S.diag * 0.75); controls.update();
+  S.hover = i; dirty = true; setTimeout(() => { if (S.hover === i) { S.hover = -1; dirty = true; } }, 1200);
 }
 
 // ---------------------------------------------------------------- painting
@@ -225,7 +325,7 @@ function pick(ev) {
   ray.setFromCamera(ndc, camera);
   return ray.intersectObject(meshObj, false)[0];
 }
-// faces within radius of the hit point, connected to the hit face (geodesic-ish: no bleed through thin parts)
+// faces within radius of the hit point, connected to the hit face (no bleed through thin parts)
 function brushFaces(hit) {
   const p = hit.point, r2 = S.radius * S.radius, C = S.cen, out = [], seen = new Uint8Array(S.nF);
   const stack = [hit.faceIndex]; seen[hit.faceIndex] = 1;
@@ -254,12 +354,13 @@ function placeCursor(hit) {
   cursor.visible = true; cursor.position.copy(hit.point);
   const n = hit.face.normal.clone().transformDirection(meshObj.matrixWorld);
   cursor.lookAt(hit.point.clone().add(n)); cursor.scale.setScalar(S.radius);
-  cursor.material.color.set(S.mode === 'erase' ? 0xb00020 : 0x1f1d1a);
+  cursor.material.color.set(S.mode === 'erase' ? 0xb00020 : 0x1d1b18);
 }
 let painting = false;
 const el = renderer.domElement;
 el.addEventListener('pointerdown', ev => {
   if (S.mode === 'orbit' || ev.button !== 0) return;
+  if (S.mode === 'paint' && S.active < 0) return toast('Add an anchor first', { action: { label: '+ New anchor', fn: addAnchor } });
   const hit = pick(ev); if (!hit) return;
   painting = true; S.strokeChanged = false; pushUndo(); el.setPointerCapture(ev.pointerId);
   applyBrush(hit, S.mode === 'erase' || ev.altKey);
@@ -271,77 +372,90 @@ el.addEventListener('pointermove', ev => {
 });
 el.addEventListener('pointerup', () => {
   if (!painting) return; painting = false;
-  if (S.strokeChanged) { S.redo = []; markStale(); countFaces(); renderAnchorList(); S.method = 'mesh'; }
+  if (S.strokeChanged) { S.redo = []; S.method = 'mesh'; anchorsChanged(); }
   else S.undo.pop();
 });
 el.addEventListener('pointerleave', () => { cursor.visible = false; });
 
 function setMode(m) {
+  if (m !== 'orbit' && S.step !== 'mark') setStep('mark');
   S.mode = m;
-  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  document.querySelectorAll('#tools [data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === m));
   // paint/erase: left = brush, right = rotate, middle = pan, wheel = zoom
   controls.mouseButtons = m === 'orbit'
     ? { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
     : { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
   cursor.visible = false;
   el.style.cursor = m === 'orbit' ? 'grab' : 'crosshair';
-  if (m !== 'orbit' && S.view !== 'anchors' && S.workspace === '3d') setView('anchors');   // painting needs the single anchor view
+  if (m !== 'orbit' && S.view !== 'anchors') setView('anchors');
   if (S.workspace === 'views') views.draw();
+  if (S.timerOn && m === 'orbit' && S.mesh) scheduleSave();   // keep the painting time
   S.timerOn = m !== 'orbit'; S.lastTick = performance.now();
-  renderTimer();
+  renderTimer(); updateBrushBar();
 }
 function setRadius(pct) { S.radius = (pct / 100) * (S.diag || 1); $('radVal').textContent = pct.toFixed(1) + '%'; }
 
 // ---------------------------------------------------------------- undo
 function pushUndo() { S.undo.push({ a: S.anchorOf.slice(), n: S.anchors.map(a => ({ ...a })) }); if (S.undo.length > 50) S.undo.shift(); }
 function restore(from, to) {
-  const st = from.pop(); if (!st) return;
+  const st = from.pop(); if (!st) return false;
   to.push({ a: S.anchorOf.slice(), n: S.anchors.map(a => ({ ...a })) });
-  S.anchorOf = st.a; S.anchors = st.n; S.active = Math.min(S.active, S.anchors.length - 1);
-  markStale(); countFaces(); renderAnchorList(); recolor();
+  S.anchorOf = st.a; S.anchors = st.n; S.active = Math.min(Math.max(S.active, 0), S.anchors.length - 1);
+  anchorsChanged(); return true;
 }
+function undo() { S.workspace === 'views' ? views.undo() : restore(S.undo, S.redo); }
+function redo() { S.workspace === 'views' ? views.redo() : restore(S.redo, S.undo); }
+
 window.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.target.tagName === 'INPUT' && !e.target.readOnly && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+  if (e.target.tagName === 'SELECT') return;
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    if (S.workspace === 'views') e.shiftKey ? views.redo() : views.undo();
-    else e.shiftKey ? restore(S.redo, S.undo) : restore(S.undo, S.redo);
-  }
+  if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (mod) return;
+  if (e.key === '?') toggleHelp();
+  else if (e.key === 'Escape' && !$('helpModal').hidden) toggleHelp(false);
   else if (e.key === 'b') setMode('paint');
   else if (e.key === 'e') setMode('erase');
   else if (e.key === 'v' || e.key === 'Escape') setMode('orbit');
+  else if (e.key === '1') setStep('mark');
+  else if (e.key === '2') setStep('segment');
+  else if (e.key === '3') setStep('review');
   else if (e.key === '[' || e.key === ']') {
     const r = $('radIn'); r.value = Math.max(+r.min, Math.min(+r.max, +r.value + (e.key === ']' ? 0.5 : -0.5))); setRadius(+r.value);
+    if (S.workspace === 'views') views.draw();
   }
 });
+function toggleHelp(show = $('helpModal').hidden) { $('helpModal').hidden = !show; }
 
 // ---------------------------------------------------------------- timer (paint mode active and tab visible)
+let lastTimerSave = 0;
 function tickTimer() {
   const now = performance.now();
   if (S.timerOn && !document.hidden) {
     S.paintSeconds += (now - S.lastTick) / 1000;
     if (Math.floor(S.paintSeconds) !== S.shownSec) renderTimer();
+    if (now - lastTimerSave > 30000) { lastTimerSave = now; scheduleSave(0); }
   }
   S.lastTick = now;
 }
 function renderTimer() {
   const s = Math.floor(S.paintSeconds); S.shownSec = s;
   $('timer').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-  $('timer').classList.toggle('running', S.timerOn);
+  $('timerChip').classList.toggle('running', S.timerOn);
 }
 
 // ---------------------------------------------------------------- colouring
 // Two colour sets: A = anchors, B = parts. Two outline sets to match. The render loop picks
 // one (single view) or both (side by side, scissored viewports sharing one camera).
 function fillColors(attr, parts) {
-  const col = attr.array, c = new THREE.Color();
-  const ac = S.anchors.map(a => new THREE.Color(a.color).lerp(BASE, 0.15));
+  const col = attr.array, c = new THREE.Color(), h = S.hover;
+  const ac = S.anchors.map((a, i) => new THREE.Color(a.color).lerp(BASE, h >= 0 && i !== h ? 0.75 : 0.15));
+  const base = h >= 0 && !parts ? BASE.clone().lerp(new THREE.Color('#ffffff'), 0.3) : BASE;
   for (let f = 0; f < S.nF; f++) {
     const a = S.anchorOf[f];
     if (parts) c.copy(partColor(S.labels[f]));
     else if (a >= 0 && !S.anchors[a].hidden) c.copy(ac[a]);
-    else c.copy(BASE);
+    else c.copy(base);
     for (let k = 0; k < 9; k += 3) { col[9 * f + k] = c.r; col[9 * f + k + 1] = c.g; col[9 * f + k + 2] = c.b; }
   }
   attr.needsUpdate = true;
@@ -393,6 +507,7 @@ function makeLines(pos, cols) {
 function buildOutlines() {
   for (const l of [linesA, linesB]) if (l) { scene.remove(l); l.geometry.dispose(); }
   linesA = linesB = null;
+  if (lineMat.linewidth <= 0) return;
   const P = S.edgePairs, V = S.V, c = new THREE.Color();
   const vis = i => i >= 0 && !S.anchors[i].hidden;
   const A = { pos: [], col: [] }, B = { pos: [], col: [] };
@@ -423,28 +538,54 @@ function renderLegend() {
   if (!partsShown() || S.workspace !== '3d') { el.innerHTML = ''; return; }
   const K = Math.max(...S.labels) + 1;
   el.innerHTML = `<b>Parts</b>` + Array.from({ length: K }, (_, k) =>
-    `<span><i class="sw" style="background:#${partColor(k).getHexString()}"></i>${k + 1}</span>`).join('');
+    `<span><i style="background:#${partColor(k).getHexString()}"></i>${k + 1}</span>`).join('');
 }
 function paneTitles() {
   const nA = S.anchors.filter(a => !a.hidden).length, K = S.labels ? Math.max(...S.labels) + 1 : 0;
   return { a: `Anchors (${nA})`, b: `Parts (K = ${K})` };
 }
 function renderPaneLabels() {
-  const t = paneTitles(), split = S.view === 'split' && S.labels;
+  const t = paneTitles(), split = S.view === 'split' && S.labels, show = S.step !== 'mark' || S.labels;
   $('paneA').textContent = S.view === 'parts' && S.labels ? t.b : t.a;
-  $('paneB').textContent = t.b; $('paneB').hidden = !split;
-  $('paneA').classList.toggle('half', !!split);
+  $('paneA').hidden = S.step === 'mark';
+  $('paneB').textContent = t.b; $('paneB').hidden = !split || !show;
 }
+
+// ---------------------------------------------------------------- steps
+function setStep(st) {
+  S.step = st;
+  document.querySelectorAll('#steps [data-step]').forEach(b => b.classList.toggle('on', b.dataset.step === st));
+  document.querySelectorAll('#panel .step').forEach(d => d.hidden = d.dataset.step !== st);
+  $('tools').hidden = st !== 'mark';
+  if (st !== 'mark') {
+    if (S.mode !== 'orbit') setMode('orbit');
+    if (S.workspace !== '3d') setWorkspace('3d');
+    if (S.labels && S.view === 'anchors') setView('split');
+  } else if (S.view !== 'anchors') setView('anchors');
+  renderAnchorList(); renderPaneLabels(); updateBrushBar(); renderLegend();
+}
+function updateSteps() {
+  const b = q => document.querySelector(`#steps [data-step="${q}"]`);
+  b('mark').classList.toggle('done', S.anchors.some(a => a.count > 0));
+  b('segment').classList.toggle('done', !!S.labels && !S.stale);
+}
+document.querySelectorAll('#steps [data-step]').forEach(b => b.onclick = () => setStep(b.dataset.step));
+document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => setStep(b.dataset.goto));
 
 // ---------------------------------------------------------------- segment
 function markStale() {
-  if (S.labels && !S.stale) { S.stale = true; status('Anchors changed: press Segment to update the parts'); }
+  if (S.labels && !S.stale) { S.stale = true; renderResult(); }
+}
+function updateKHint() {
+  const k = +$('kIn').value, h = $('kHint');
+  h.textContent = k >= 11 && k <= 14 ? 'Recommended: 11–14' : 'Outside the recommended 11–14';
+  h.classList.toggle('off', !(k >= 11 && k <= 14));
 }
 async function segment() {
   const K = +$('kIn').value;
   const baseline = $('baseChk').checked;
-  const btn = $('segBtn'); btn.disabled = true; $('busy').hidden = false;
-  const t0 = performance.now();
+  if (!baseline && !S.anchors.some(a => a.count)) toast('No anchors painted: this is a plain segmentation');
+  const btn = $('segBtn'); btn.disabled = true; busy(`Segmenting into ${K} parts…`);
   try {
     const r = await fetch('/api/segment', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mesh: S.mesh, K, baseline, anchors: S.anchors.map((a, i) => ({ name: a.name, color: a.color,
@@ -453,19 +594,49 @@ async function segment() {
     const d = await r.json();
     S.lastResult = d; S.labels = Int32Array.from(d.labels); S.stale = false;
     applyExplode();
-    if (S.mode !== 'orbit') setMode('orbit');
-    setView(S.view === 'anchors' ? 'split' : S.view); renderMetrics(d); renderAnchorList();
-    status(`Segmented into ${K} parts · ${d.metrics.seconds.toFixed(2)} s compute, ${((performance.now() - t0) / 1000).toFixed(1)} s total`);
-  } catch (e) { status('Error: ' + e.message); }
-  finally { btn.disabled = false; $('busy').hidden = true; }
+    setView(S.view === 'anchors' ? 'split' : S.view);
+    renderResult(); renderMetrics(d); updateSteps(); scheduleSave();
+    status(`Segmented in ${d.metrics.seconds.toFixed(1)} s`);
+  } catch (e) { toast('Segmentation failed: ' + e.message, { kind: 'error' }); }
+  finally { btn.disabled = false; busy(''); }
 }
 
+// plain-language summary; the paper's numbers stay under "Evaluation details"
+function renderResult() {
+  const el = $('result');
+  if (!S.lastResult) { el.innerHTML = ''; $('metrics').innerHTML = '<p class="muted">Segment to see the numbers.</p>'; return; }
+  const d = S.lastResult, m = d.metrics, K = d.K;
+  const stale = S.stale ? `<div class="stale"><svg class="ic"><use href="#i-warn"/></svg>Anchors changed since this result. Segment again to update.</div>` : '';
+  const stats = `<div class="stats">
+      <div><b>${K}</b><span>parts</span></div>
+      <div><b>${m.trim6 ? m.trim6.cut_pct.toFixed(1) + '%' : '–'}</b><span>anchor area cut</span></div>
+      <div><b>${m.smallest_part_pct.toFixed(1)}%</b><span>smallest part</span></div></div>`;
+  if (!m.trim6) { el.innerHTML = stale + stats; return; }
+  const t = m.trim6, whole = t.scored - t.split;
+  const ok = t.split === 0;
+  const head = `<div class="headline ${ok ? 'ok' : 'warn'}"><svg><use href="#i-${ok ? 'check' : 'warn'}"/></svg>
+    <div><b>${whole} of ${t.scored} anchors kept whole</b>
+    <span>${d.algorithm.includes('baseline') ? 'Baseline (anchors ignored). ' : ''}Measured on each anchor's core, ignoring a thin edge band.</span></div></div>`;
+  const rows = S.anchors.map((a, i) => {
+    const v = t.per_anchor[a.name];
+    const tag = v === undefined ? '<span class="tag na">too small to score</span>'
+      : v > 5 ? `<span class="tag warn">cut ${v.toFixed(1)}%</span>` : '<span class="tag ok">whole</span>';
+    return { i, v: v ?? -1, html: `<li data-i="${i}" title="Show on model"><span class="dot" style="background:${a.color}"></span><span>${esc(a.name)}</span>${tag}</li>` };
+  }).sort((x, y) => y.v - x.v);
+  el.innerHTML = stale + head + stats + `<h3 style="margin-top:14px">Anchors</h3><ul class="alist">${rows.map(r => r.html).join('')}</ul>`;
+  el.querySelectorAll('.alist li').forEach(li => {
+    li.onclick = () => { if (S.view !== 'anchors') setView('anchors'); focusAnchor(+li.dataset.i); };
+    li.onmouseenter = () => { S.hover = +li.dataset.i; dirty = true; };
+    li.onmouseleave = () => { S.hover = -1; dirty = true; };
+  });
+}
 function renderMetrics(d) {
   const m = d.metrics, el = $('metrics');
-  if (!m.trim0) { el.innerHTML = `<div class="muted">Smallest part ${m.smallest_part_pct.toFixed(2)}% of area</div>`; return; }
+  if (!m.trim0) { el.innerHTML = `<p class="muted">Smallest part ${m.smallest_part_pct.toFixed(2)}% of area.</p>`; return; }
   const row = t => `<tr><td>trim ${t}</td><td>${m['trim' + t].cut_pct.toFixed(2)}%</td><td>${m['trim' + t].split} / ${m['trim' + t].scored}</td></tr>`;
   el.innerHTML = `<table><tr><th>R1</th><th>anchor area cut</th><th>anchors split</th></tr>${row(0)}${row(3)}${row(6)}</table>
-    <div class="muted">Smallest part ${m.smallest_part_pct.toFixed(2)}% of area${d.algorithm.includes('baseline') ? ' · baseline' : ''}</div>`;
+    <p class="muted">Smallest part ${m.smallest_part_pct.toFixed(2)}% of area · ${m.seconds.toFixed(2)} s.
+    Trim = face rings removed from each anchor's edge before scoring. Split = more than 5% of the anchor off its main part.</p>`;
 }
 
 // ---------------------------------------------------------------- export / import
@@ -476,9 +647,9 @@ function download(name, text, type = 'application/json') {
 }
 const stem = () => S.mesh.replace(/\.obj$/i, '').replace(/\s+/g, '_');
 function anchorsJson() {
-  return { mesh: S.mesh, n_faces: S.nF, method: S.method, paint_seconds: Math.round(S.paintSeconds),
+  return { mesh: S.mesh, n_faces: S.nF, method: S.method, paint_seconds: Math.round(S.paintSeconds), active: S.active,
     anchors: S.anchors.map((a, i) => ({ id: i, name: a.name, color: a.color, faces: facesOf(i),
-      ...(a.core_rings ? { core_rings: a.core_rings } : {}) })),
+      ...(a.core_rings ? { core_rings: a.core_rings } : {}), ...(a.hidden ? { hidden: true } : {}) })),
     ...(S.unseen ? { unseen_faces: S.unseen } : {}) };
 }
 function exportPly() {
@@ -494,91 +665,136 @@ function exportPly() {
 }
 
 // ---------------------------------------------------------------- ui wiring
-function status(t) { $('status').textContent = t; }
 function setView(v) {
   S.view = v;
   document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   recolor();
 }
-document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => setView(b.dataset.v));
-document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.m));
+document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => {
+  if (b.dataset.v !== 'anchors' && !S.labels) return toast('Segment first to see the parts', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
+  setView(b.dataset.v);
+});
+document.querySelectorAll('#tools [data-m]').forEach(b => b.onclick = () => setMode(b.dataset.m));
+$('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
 $('outlineChk').onchange = e => { S.outlines = e.target.checked; buildOutlines(); };
-$('protectChk').onchange = e => { S.protect = e.target.checked; };
-$('radIn').oninput = e => setRadius(+e.target.value);
-$('addAnchor').onclick = addAnchor;
+$('protectChk').onchange = e => { S.protect = e.target.checked; updateBrushBar(); };
+$('radIn').oninput = e => { setRadius(+e.target.value); if (S.workspace === 'views') views.draw(); };
+$('addAnchor').onclick = addAnchor; $('emptyAdd').onclick = addAnchor;
 $('clearAll').onclick = () => {
-  if (!S.anchors.length || !confirm('Remove all anchors? (Undo with Ctrl/Cmd+Z)')) return;
-  pushUndo(); S.anchors = []; S.anchorOf.fill(-1); S.active = -1; markStale(); countFaces(); renderAnchorList(); recolor();
+  if (!S.anchors.length) return;
+  pushUndo(); S.anchors = []; S.anchorOf.fill(-1); S.active = -1; anchorsChanged();
+  toast('Removed all anchors', { action: { label: 'Undo', fn: () => restore(S.undo, S.redo) } });
 };
-$('timerReset').onclick = () => { if (confirm('Reset painting time to 0?')) { S.paintSeconds = 0; renderTimer(); } };
+$('timerReset').onclick = () => {
+  const old = S.paintSeconds; S.paintSeconds = 0; renderTimer(); scheduleSave();
+  toast('Painting timer reset', { action: { label: 'Undo', fn: () => { S.paintSeconds = old; renderTimer(); scheduleSave(); } } });
+};
+// two-click confirm for the one action that replaces work (the old session is kept as a backup)
+$('startOver').onclick = async e => {
+  const b = e.currentTarget;
+  if (!b.classList.contains('confirm')) {
+    b.classList.add('confirm'); b.textContent = 'Click again to start over';
+    setTimeout(() => { b.classList.remove('confirm'); b.textContent = 'Start over…'; }, 4000); return;
+  }
+  b.classList.remove('confirm'); b.textContent = 'Start over…';
+  clearTimeout(saveTimer);
+  await fetch('/api/session/' + enc(S.mesh), { method: 'DELETE' });
+  await loadMesh(S.mesh); setSaveState('Saved');
+  toast('Started over. Your previous session was kept as a backup in out/sessions.');
+};
 $('segBtn').onclick = segment;
-$('meshSel').onchange = e => loadMesh(e.target.value);
-$('expAnch').onclick = () => download(`${stem()}_anchors.json`, JSON.stringify(anchorsJson()));
+$('kIn').oninput = () => { updateKHint(); scheduleSave(); };
+$('kDec').onclick = () => { $('kIn').value = Math.max(2, +$('kIn').value - 1); updateKHint(); scheduleSave(); };
+$('kInc').onclick = () => { $('kIn').value = Math.min(40, +$('kIn').value + 1); updateKHint(); scheduleSave(); };
+$('meshSel').onchange = async e => { await saveNow(); loadMesh(e.target.value); };
+$('expAnch').onclick = () => download(`${stem()}_anchors.json`, JSON.stringify((({ active, ...r }) => r)(anchorsJson())));
 $('expLab').onclick = () => S.lastResult
   ? download(`${stem()}_labels.json`, JSON.stringify((({ metrics, ...r }) => r)(S.lastResult)))
-  : status('Segment first');
+  : toast('Segment first', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
 $('expPly').onclick = exportPly;
 $('impBtn').onclick = () => $('impFile').click();
 $('impFile').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  const d = JSON.parse(await f.text());
-  if (d.n_faces && d.n_faces !== S.nF) return status(`Face count mismatch: file ${d.n_faces}, mesh ${S.nF}`);
-  setAnchors(d); S.labels = null; setView('anchors'); status(`Imported ${S.anchors.length} anchors`);
+  try {
+    const d = JSON.parse(await f.text());
+    if (d.n_faces && d.n_faces !== S.nF) throw new Error(`file has ${d.n_faces} faces, this scan has ${S.nF}`);
+    pushUndo(); const und = S.undo.pop();
+    setAnchors(d); S.undo.push(und); S.labels = null; S.lastResult = null; renderResult(); setView('anchors'); updateSteps(); scheduleSave();
+    toast(`Imported ${S.anchors.length} anchors`, { action: { label: 'Undo', fn: () => restore(S.undo, S.redo) } });
+  } catch (err) { toast('Import failed: ' + err.message, { kind: 'error' }); }
   e.target.value = '';
 };
+$('helpBtn').onclick = () => toggleHelp(true);
+$('helpClose').onclick = () => toggleHelp(false);
+$('helpModal').onclick = e => { if (e.target.id === 'helpModal') toggleHelp(false); };
 
 // ---------------------------------------------------------------- four-view workspace
-const views = setupViews({ S, $, status, layersChanged: () => status('Views edited: press "Project to mesh" to update the anchors') });
+const views = setupViews({ S, $, status, layersChanged: () => { S.layersDirty = true; scheduleSave(); } });
 async function enterViews() {
-  if (!S.viewsLoaded) { status('Rendering the four views…'); await views.load(S.mesh); S.viewsLoaded = true; status('Four views ready'); }
+  if (!S.viewsLoaded) {
+    busy('Preparing the four views…');
+    await views.load(S.mesh); S.viewsLoaded = true;
+    if (S.savedLayers.length) await views.loadSaved(S.savedLayers);
+    busy('');
+  }
   views.fitView();
 }
 async function setWorkspace(w) {
   S.workspace = w;
   document.querySelectorAll('#wsSeg button').forEach(b => b.classList.toggle('on', b.dataset.w === w));
   $('views2d').hidden = w !== 'views';
-  $('viewSeg').style.display = w === 'views' ? 'none' : '';
+  view.classList.toggle('views', w === 'views');
+  $('camBar').hidden = w === 'views';
   if (w === 'views') await enterViews();
+  renderAnchorList(); renderLegend();
 }
 document.querySelectorAll('#wsSeg button').forEach(b => b.onclick = () => setWorkspace(b.dataset.w));
 document.querySelectorAll('#viewTabs button').forEach(b => b.onclick = () => views.select(b.dataset.view, true));
 $('layerOpacity').oninput = () => views.draw();
-$('draftBtn').onclick = () => views.loadDrafts();
-$('clearView').onclick = () => { if (confirm('Clear all paint in this view?')) views.clearView(); };
-$('savePngs').onclick = () => views.exportPNGs(stem());
+$('draftBtn').onclick = async () => { const w = await views.loadDrafts(); status('Loaded draft layers: ' + w.join(', ')); };
+$('clearView').onclick = () => { views.clearView(); toast(`Cleared the ${views.current()} view`, { action: { label: 'Undo', fn: () => views.undo() } }); };
+$('savePngs').onclick = async () => {
+  if (!S.viewsLoaded) await enterViews().then(() => setWorkspace('3d'));
+  if (!views.hasPaint()) return toast('No four-view paint to export');
+  views.exportPNGs(stem());
+};
 $('projBtn').onclick = async () => {
-  if (!S.anchors.length) return status('Add anchors first');
-  const btn = $('projBtn'); btn.disabled = true; $('busy').textContent = 'Projecting…'; $('busy').hidden = false;
+  if (!S.anchors.length) return toast('Add anchors first');
+  const btn = $('projBtn'); btn.disabled = true; busy('Applying the four views to the 3D model…');
   try {
     const d = await views.project();
     pushUndo();
     S.anchorOf = Int32Array.from(d.anchor, x => (x < 0 ? -1 : x));
     S.unseen = d.anchor.reduce((u, x, f) => (x === -2 && u.push(f), u), []);
     S.method = 'views';
-    markStale(); countFaces(); renderAnchorList(); recolor();
-    $('viewsInfo').textContent = `Projected: ${d.coverage_faces_pct.toFixed(1)}% of faces / ${d.coverage_area_pct.toFixed(1)}% of area seen in at least one view; ` +
-      `${S.unseen.length.toLocaleString()} faces never seen (left unanchored).`;
-    status(`Anchors projected from four views (${d.seconds.toFixed(1)} s). Coverage ${d.coverage_faces_pct.toFixed(1)}% of faces`);
+    anchorsChanged();
     await setWorkspace('3d'); setView('anchors');
-  } catch (e) { status('Error: ' + e.message); }
-  finally { btn.disabled = false; $('busy').hidden = true; $('busy').textContent = 'Segmenting…'; }
+    toast(`Applied. The four views see ${d.coverage_faces_pct.toFixed(1)}% of the surface; ${S.unseen.length.toLocaleString()} hidden faces stay unmarked.`,
+      { action: { label: 'Undo', fn: () => restore(S.undo, S.redo) }, ms: 8000 });
+  } catch (e) { toast('Could not apply: ' + e.message, { kind: 'error' }); }
+  finally { btn.disabled = false; busy(''); }
 };
 
 // ---------------------------------------------------------------- camera presets & figure tools
 function presetCamera(dir) {
-  const bb = meshObj.geometry.boundingBox, c = bb.getCenter(new THREE.Vector3()), r = S.diag;
-  const d = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], three: [0.55, 0.25, 0.8] }[dir];
-  const v = new THREE.Vector3(...d).normalize().multiplyScalar(r * 1.55);
-  controls.target.copy(c); camera.position.copy(c).add(v); camera.up.set(0, 1, 0); controls.update();
+  const d = { front: [0, 0.05, 1], back: [0, 0.05, -1], left: [-1, 0.05, 0], right: [1, 0.05, 0], three: [0.55, 0.25, 0.8] }[dir];
+  const v = new THREE.Vector3(...d).normalize().multiplyScalar(S.diag * 1.55);
+  controls.target.copy(S.center); camera.position.copy(S.center).add(v); camera.up.set(0, 1, 0);
+  camera.updateProjectionMatrix(); controls.update();
 }
 document.querySelectorAll('#camBar button').forEach(b => b.onclick = () => presetCamera(b.dataset.cam));
 let explodeRaf = 0;
 $('explodeIn').oninput = e => {
   S.explode = +e.target.value; $('explodeVal').textContent = Math.round(S.explode * 100) + '%';
-  if (S.labels && S.view === 'anchors') setView('parts');
+  if (!S.labels) return;
+  if (S.view === 'anchors') setView('parts');
   cancelAnimationFrame(explodeRaf); explodeRaf = requestAnimationFrame(applyExplode);
 };
-$('lineW').oninput = e => { lineMat.linewidth = +e.target.value; $('lineWVal').textContent = (+e.target.value).toFixed(1) + ' px'; };
+$('lineW').oninput = e => {
+  const w = +e.target.value, had = lineMat.linewidth > 0;
+  lineMat.linewidth = w; $('lineWVal').textContent = w ? w.toFixed(1) + ' px' : 'off';
+  if (had !== (w > 0)) buildOutlines();
+};
 $('uiScale').onchange = e => document.documentElement.style.setProperty('--ui', e.target.value);
 $('figChk').onchange = e => document.body.classList.toggle('figure', e.target.checked);
 
@@ -592,10 +808,10 @@ async function savePng(scale = 3) {
   const x = out.getContext('2d'); x.drawImage(img, 0, 0);
   renderer.setPixelRatio(pr); renderer.setSize(w, h, false); lineMat.linewidth = lw;
   const fs = Math.round(H * 0.032), t = paneTitles(), split = S.view === 'split' && S.labels;
-  x.font = `600 ${fs}px -apple-system, Helvetica, Arial, sans-serif`; x.fillStyle = '#1f1d1a'; x.textBaseline = 'top';
+  x.font = `600 ${fs}px -apple-system, Helvetica, Arial, sans-serif`; x.fillStyle = '#1d1b18'; x.textBaseline = 'top';
   const titles = split ? [[t.a, 0], [t.b, W / 2]] : [[partsShown() ? t.b : t.a, 0]];
   for (const [s_, x0] of titles) x.fillText(s_, x0 + fs, fs);
-  if (split) { x.strokeStyle = '#d6d0c6'; x.lineWidth = Math.max(1, scale); x.beginPath(); x.moveTo(W / 2, fs); x.lineTo(W / 2, H - fs); x.stroke(); }
+  if (split) { x.strokeStyle = '#d6d0c5'; x.lineWidth = Math.max(1, scale); x.beginPath(); x.moveTo(W / 2, fs); x.lineTo(W / 2, H - fs); x.stroke(); }
   if (partsShown()) {
     const K = Math.max(...S.labels) + 1, sw = Math.round(fs * 0.8), cols = Math.ceil(K / 2), cw = fs * 2.6;
     const lx = W - cols * cw - fs, ly = H - 2 * (fs * 1.3) - fs;
@@ -603,18 +819,20 @@ async function savePng(scale = 3) {
     for (let k = 0; k < K; k++) {
       const cx = lx + (k % cols) * cw, cy = ly + Math.floor(k / cols) * fs * 1.3;
       x.fillStyle = '#' + partColor(k).getHexString(); x.fillRect(cx, cy, sw, sw);
-      x.fillStyle = '#1f1d1a'; x.fillText(String(k + 1), cx + sw + fs * 0.3, cy);
+      x.fillStyle = '#1d1b18'; x.fillText(String(k + 1), cx + sw + fs * 0.3, cy);
     }
   }
   const a = document.createElement('a'); a.href = out.toDataURL('image/png');
   a.download = `${stem()}_${S.view}_${W}x${H}.png`; a.click();
-  status(`Saved ${W}×${H} PNG`);
+  status(`Saved ${W}×${H} image`);
 }
 $('savePng').onclick = () => savePng(+$('pngScale').value);
 
+// ---------------------------------------------------------------- start
 setMode('orbit');
+setStep('mark');
 const list = await (await fetch('/api/meshes')).json();
 const sel = $('meshSel');
-sel.innerHTML = list.map(n => `<option>${n}</option>`).join('');
-if (list.length) loadMesh(list[0]);
+sel.innerHTML = list.map(n => `<option>${esc(n)}</option>`).join('');
+if (list.length) await loadMesh(list[0]);
 window.ARCA = S;   // debugging

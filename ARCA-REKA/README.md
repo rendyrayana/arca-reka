@@ -70,3 +70,23 @@ anchors.json, labels.json and a coloured PLY.
   Labels in the saved PNG are 3.2% of the image height. For example, a 3000 × 2460 export printed
   170 mm wide has 79 px labels at 17.6 px/mm, which is about 12.7 pt (the legend is about 10 pt).
   The 8 pt minimum holds for the legend down to about 135 mm print width (titles: about 110 mm).
+
+## Workflow UI
+
+The app follows the designer's three steps, shown in the top bar (keys 1, 2, 3):
+
+1. **Mark anchors:** the anchor list comes first. Click a row to make it active, double-click to rename,
+   and hover to highlight it on the model. Each row has buttons to show it on the model, hide it and
+   delete it. Painting tools (rotate, brush, eraser, undo, redo) float on the left of the view, and a
+   brush bar at the top shows the active anchor and the size. *Paint on* switches between the 3D model
+   and the four views.
+2. **Segment:** set the number of parts (11–14 recommended) and press Segment. The result card says
+   how many anchors stayed whole and lists each anchor as *whole*, *cut x%* or *too small to score*;
+   click one to fly to it. The paper's R1 table is under *Evaluation details*.
+3. **Review & export:** Anchors, Parts or Side by side; Explode; outline width; exports; figure image
+   and figure mode.
+
+**Autosave:** anchors, the active anchor, K, the painting timer and four-view layers are saved to
+`out/sessions/<scan>/` as you work, and on page close. Reloading restores them. *More options → Start over*
+keeps the old session as a backup folder. Deleting anchors, clearing a view, importing and resetting
+the timer show an **Undo** toast instead of a confirmation dialog. Press **?** for shortcuts.

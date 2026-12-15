@@ -11,6 +11,7 @@ export function setupViews(app) {
   const undo = [], redo = [];
   let stroke = null;            // {view, idx:[], old:[], last:[x,y]}
   let touched = null;           // Uint8Array per current view, reused
+  const changed = new Set();    // views edited since the last autosave
 
   // ------------------------------------------------------------ loading
   async function load(meshName) {
@@ -28,20 +29,24 @@ export function setupViews(app) {
     select('front', true);
   }
 
-  async function loadDrafts() {
-    for (const v of VIEWS) {
-      if (!meta[v].has_draft) continue;
-      const img = await createImageBitmap(await (await fetch(`/api/view_layer/${encodeURIComponent(mesh)}/${v}`)).blob());
+  async function loadImages(urlFor, which) {
+    for (const v of which) {
+      const r = await fetch(urlFor(v)); if (!r.ok) continue;
+      const img = await createImageBitmap(await r.blob());
       const c = new OffscreenCanvas(V[v].w, V[v].h), x = c.getContext('2d');
       x.drawImage(img, 0, 0);
       V[v].data.data.set(x.getImageData(0, 0, V[v].w, V[v].h).data);
       V[v].dirty = true;
     }
-    undo.length = 0; redo.length = 0;
-    // make sure every colour in the key exists as an anchor (draft layers use the artifact's key)
-    app.status('Loaded draft layers for ' + VIEWS.filter(v => meta[v].has_draft).join(', '));
-    draw();
+    undo.length = 0; redo.length = 0; draw();
   }
+  async function loadDrafts() {
+    const which = VIEWS.filter(v => meta[v].has_draft);
+    await loadImages(v => `/api/view_layer/${encodeURIComponent(mesh)}/${v}`, which);
+    which.forEach(v => changed.add(v)); app.layersChanged();
+    return which;
+  }
+  const loadSaved = which => loadImages(v => `/api/session/${encodeURIComponent(mesh)}/layer/${v}?t=${Date.now()}`, which);
 
   // ------------------------------------------------------------ view / camera
   function select(v, fit) {
@@ -118,7 +123,7 @@ export function setupViews(app) {
     if (stroke.idx.length) {
       undo.push({ view: stroke.view, idx: Uint32Array.from(stroke.idx), old: Uint32Array.from(stroke.old) });
       if (undo.length > 100) undo.shift();
-      redo.length = 0; app.layersChanged();
+      redo.length = 0; changed.add(stroke.view); app.layersChanged();
     }
     stroke = null;
   }
@@ -127,7 +132,7 @@ export function setupViews(app) {
     const v = V[d.view], u = v.u32, cur_ = new Uint32Array(d.idx.length);
     d.idx.forEach((i, k) => { cur_[k] = u[i]; u[i] = d.old[k]; });
     to.push({ view: d.view, idx: d.idx, old: cur_ });
-    v.dirty = true; if (d.view !== cur) select(d.view); draw(); app.layersChanged();
+    v.dirty = true; changed.add(d.view); if (d.view !== cur) select(d.view); draw(); app.layersChanged();
   }
 
   // ------------------------------------------------------------ pointer
@@ -161,15 +166,29 @@ export function setupViews(app) {
   // ------------------------------------------------------------ anchor edits mirrored into the layers
   function recolorPixels(oldHex, newHex) {
     const a = packRGBA(oldHex, 255), b = packRGBA(newHex, 255);
-    for (const v of VIEWS) { const u = V[v]?.u32; if (!u) continue; for (let i = 0; i < u.length; i++) if (u[i] === a) u[i] = b; V[v].dirty = true; }
+    for (const v of VIEWS) { const u = V[v]?.u32; if (!u) continue; let n = 0; for (let i = 0; i < u.length; i++) if (u[i] === a) { u[i] = b; n++; } if (n) { V[v].dirty = true; changed.add(v); } }
     draw();
   }
+  // returns a patch so deleting an anchor can be undone
   function erasePixels(hex) {
-    const a = packRGBA(hex, 255);
-    for (const v of VIEWS) { const u = V[v]?.u32; if (!u) continue; for (let i = 0; i < u.length; i++) if (u[i] === a) u[i] = 0; V[v].dirty = true; }
-    undo.length = 0; redo.length = 0; draw();
+    const a = packRGBA(hex, 255), patch = [];
+    for (const v of VIEWS) {
+      const u = V[v]?.u32; if (!u) continue; const idx = [];
+      for (let i = 0; i < u.length; i++) if (u[i] === a) { u[i] = 0; idx.push(i); }
+      if (idx.length) { patch.push({ view: v, idx: Uint32Array.from(idx), val: a }); V[v].dirty = true; changed.add(v); }
+    }
+    draw(); return patch;
   }
-  function clearView() { V[cur].u32.fill(0); V[cur].dirty = true; undo.length = 0; redo.length = 0; draw(); app.layersChanged(); }
+  function restorePatch(patch) {
+    for (const p of patch) { const u = V[p.view].u32; for (const i of p.idx) u[i] = p.val; V[p.view].dirty = true; changed.add(p.view); }
+    draw();
+  }
+  function clearView() {
+    const u = V[cur].u32, idx = [], old = [];
+    for (let i = 0; i < u.length; i++) if (u[i]) { idx.push(i); old.push(u[i]); u[i] = 0; }
+    if (idx.length) { undo.push({ view: cur, idx: Uint32Array.from(idx), old: Uint32Array.from(old) }); redo.length = 0; }
+    V[cur].dirty = true; changed.add(cur); draw(); app.layersChanged();
+  }
 
   // ------------------------------------------------------------ project / export
   async function toDataURL(v) {
@@ -190,8 +209,13 @@ export function setupViews(app) {
       await new Promise(r => setTimeout(r, 250));
     }
   }
+  async function takeChanged() {
+    const out = {};
+    for (const v of [...changed]) out[v] = V[v].u32.some(x => x !== 0) ? await toDataURL(v) : '';
+    changed.clear(); return out;
+  }
   const hasPaint = () => VIEWS.some(v => V[v]?.u32.some(x => x !== 0));
 
-  return { load, loadDrafts, select, fitView, draw, project, exportPNGs, recolorPixels, erasePixels, clearView, hasPaint,
+  return { load, loadDrafts, loadSaved, takeChanged, restorePatch, current: () => cur, select, fitView, draw, project, exportPNGs, recolorPixels, erasePixels, clearView, hasPaint,
     undo: () => applyDiff(undo, redo), redo: () => applyDiff(redo, undo) };
 }

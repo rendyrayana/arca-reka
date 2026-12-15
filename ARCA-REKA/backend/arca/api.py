@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -104,9 +104,10 @@ def segment(req: SegmentReq):
     if (anchor >= 0).any():
         for trim in (0, 3, 6):
             c, s, n, per = r1(m, anchor, labels, trim, A0)
-            met[f"trim{trim}"] = {"cut_pct": float(c), "split": s, "scored": n}
+            met[f"trim{trim}"] = {"cut_pct": float(c), "split": s, "scored": n,
+                                  "per_anchor": {req.anchors[k].name: 100 * float(v) for k, v in per.items()}}
             if trim == 0:
-                met["per_anchor_cut_pct"] = {req.anchors[k].name: 100 * float(v) for k, v in per.items()}
+                met["per_anchor_cut_pct"] = met["trim0"]["per_anchor"]
     return {"mesh": req.mesh, "K": req.K,
             "algorithm": ALGORITHM + (" (baseline, no anchors)" if req.baseline else ""),
             "params": PARAMS, "core_rings_used": {req.anchors[k].name: r for k, r in used.items()},
@@ -189,6 +190,73 @@ def backproject_api(req: BackprojectReq):
     return {"anchor": lab.tolist(), "seconds": time.time() - t,
             "coverage_faces_pct": 100 * float(seen.mean()),
             "coverage_area_pct": 100 * float(m.area_faces[seen].sum() / m.area)}
+
+
+# ---------------------------------------------------------------- autosaved sessions
+SESSIONS = Path(os.environ.get("ARCA_SESSIONS", Path(__file__).resolve().parents[2] / "out" / "sessions"))
+
+
+def session_dir(name):
+    mesh_path(name)   # validates the name
+    d = SESSIONS / Path(name).stem.replace(" ", "_")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+@app.get("/api/session/{name}")
+def get_session(name: str):
+    p = session_dir(name) / "session.json"
+    if not p.exists():
+        return {"exists": False}
+    import json
+    d = json.loads(p.read_text())
+    d["exists"] = True
+    d["layers"] = [v for v in bp.VIEW_NAMES if (p.parent / f"layer_{v}.png").exists()]
+    return d
+
+
+@app.put("/api/session/{name}")
+@app.post("/api/session/{name}")   # POST for navigator.sendBeacon on page close
+async def put_session(name: str, request: Request):
+    body = await request.body()
+    d = session_dir(name)
+    tmp = d / "session.json.tmp"
+    tmp.write_bytes(body)
+    tmp.replace(d / "session.json")      # atomic: a crash never leaves half a file
+    return {"saved": time.time()}
+
+
+@app.delete("/api/session/{name}")
+def reset_session(name: str):
+    """Start over: the current session is kept as a backup folder, not deleted."""
+    d = session_dir(name)
+    if any(d.iterdir()):
+        d.rename(d.with_name(d.name + time.strftime("_backup_%Y%m%d_%H%M%S")))
+    return {"reset": True}
+
+
+class LayerReq(BaseModel):
+    data: str   # PNG data URL, or "" to remove
+
+
+@app.put("/api/session/{name}/layer/{view}")
+def put_layer(name: str, view: str, req: LayerReq):
+    if view not in bp.VIEW_NAMES:
+        raise HTTPException(404)
+    p = session_dir(name) / f"layer_{view}.png"
+    if not req.data:
+        p.unlink(missing_ok=True)
+    else:
+        p.write_bytes(base64.b64decode(req.data.split(",", 1)[-1]))
+    return {"saved": time.time()}
+
+
+@app.get("/api/session/{name}/layer/{view}")
+def get_layer(name: str, view: str):
+    p = session_dir(name) / f"layer_{view}.png"
+    if view not in bp.VIEW_NAMES or not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/")
