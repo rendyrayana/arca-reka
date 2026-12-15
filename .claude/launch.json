@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "arca-reka",
+      "runtimeExecutable": "/Users/rendyrayana/Documents/GitHub/arca-reka/ARCA-REKA/.venv/bin/python",
+      "runtimeArgs": ["-m", "uvicorn", "arca.api:app", "--app-dir", "/Users/rendyrayana/Documents/GitHub/arca-reka/ARCA-REKA/backend", "--port", "8765"],
+      "port": 8765
+    }
+  ]
+}

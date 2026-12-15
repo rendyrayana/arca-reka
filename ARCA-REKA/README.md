@@ -7,7 +7,8 @@ through those marks.
 ## Backend (M1)
 
 ```
-python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+# Python 3.13 (3.9 is ~300x slower on spectral clustering, same labels)
+uv venv --python 3.13 .venv && VIRTUAL_ENV=.venv uv pip install -r backend/requirements.txt
 cd backend && ../.venv/bin/python scripts/m1_barong.py "/path/to/JVAD/Data"
 ```
 
@@ -20,3 +21,12 @@ cd backend && ../.venv/bin/python scripts/m1_barong.py "/path/to/JVAD/Data"
 - Outputs go to `out/barong/`: `anchors.json`, `labels.json`, `report.md`.
 
 Data is read-only and never written.
+
+## Web app (M2)
+
+```
+cd backend && ../.venv/bin/python -m uvicorn arca.api:app --port 8765
+```
+Open http://localhost:8765. It loads the scan and its saved anchors. Set K and press Segment
+(about 0.7 s for Barong). You can switch between the anchor and part views and export
+anchors.json, labels.json and a coloured PLY.

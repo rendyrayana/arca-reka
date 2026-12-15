@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ARCA-REKA</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/" } }
+</script>
+</head>
+<body>
+<aside id="panel">
+  <header>
+    <h1>ARCA-REKA</h1>
+    <p class="sub">Anchor-guided segmentation</p>
+  </header>
+
+  <section>
+    <label class="row">Scan
+      <select id="meshSel"></select>
+    </label>
+    <div id="meshInfo" class="muted"></div>
+  </section>
+
+  <section>
+    <h2>View</h2>
+    <div class="seg" id="viewSeg">
+      <button data-v="anchors" class="on">Anchors</button>
+      <button data-v="parts">Parts</button>
+    </div>
+    <label class="check"><input type="checkbox" id="outlineChk" checked> Anchor outlines</label>
+  </section>
+
+  <section>
+    <h2>Segment</h2>
+    <div class="row">
+      <label for="kIn">Parts K</label>
+      <input id="kIn" type="number" min="2" max="40" value="13">
+      <button id="segBtn" class="primary">Segment</button>
+    </div>
+    <label class="check"><input type="checkbox" id="baseChk"> Baseline (ignore anchors)</label>
+    <div id="status" class="muted">Rule R4: K = 11–14</div>
+    <div id="metrics"></div>
+  </section>
+
+  <section class="grow">
+    <h2>Anchors <span id="anchorCount" class="muted"></span></h2>
+    <ul id="anchorList"></ul>
+  </section>
+
+  <section>
+    <h2>Files</h2>
+    <div class="btns">
+      <button id="impBtn">Import anchors…</button>
+      <input id="impFile" type="file" accept=".json" hidden>
+      <button id="expAnch">anchors.json</button>
+      <button id="expLab">labels.json</button>
+      <button id="expPly">Coloured PLY</button>
+    </div>
+  </section>
+</aside>
+<main id="view">
+  <div id="legend"></div>
+  <div id="busy" hidden>Segmenting…</div>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>
