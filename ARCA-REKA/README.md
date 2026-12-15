@@ -41,3 +41,17 @@ anchors.json, labels.json and a coloured PLY.
 - **Don't paint over other anchors** is on by default.
 - **Timer (⏱):** counts time spent in Brush or Eraser mode while the tab is visible. It is saved as
   `paint_seconds` in anchors.json (for manuscript Section 7.4).
+
+## Four-view painting (M4)
+
+**View → Four views** shows orthographic Front, Back, Left and Right pictures, laid out as in spec Section 5.
+- **Pictures and layers:** the grey pictures come from `Data/Anchors/<Stem>_<view>.png` if they exist,
+  otherwise they are rendered. **Load draft layers** loads the artifact's `*_anchors.png` files.
+- **Painting:** the brush paints flat, fully opaque anchor colours with no antialiasing, in the colour of the
+  active anchor. It uses the same size slider and keys as the 3D brush. The wheel zooms and right-drag pans.
+- **Project to mesh** sends all four layers to the backend, which back-projects them with the evaluation's
+  rules (painter's-order face-id buffer, L1 < 30, alpha > 128). The result reports coverage, and faces
+  never seen stay unanchored and are listed as `unseen_faces` in anchors.json.
+  For Barong's draft layers this gives 94.2% / 88.5% coverage and matches `barong_anchors_eval.npy`
+  on all but 3 faces (differences come from the matplotlib version).
+- **Save PNGs** downloads the four layers.

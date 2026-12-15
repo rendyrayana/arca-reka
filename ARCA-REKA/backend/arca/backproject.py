@@ -41,23 +41,42 @@ def face_index_buffer(mesh, view):
     return _face_index_buffer(mesh.vertices[mesh.faces], view_meta(mesh)[view]) - 1
 
 
-def backproject(mesh, layers, colors):
-    """layers: {view: path or RGBA array}; colors: list of '#RRGGBB' in anchor order."""
+def backproject(mesh, layers, colors, fids=None):
+    """layers: {view: path or RGBA array}; colors: list of '#RRGGBB' in anchor order.
+    fids: optional {view: 1-based face-id buffer} cache (from _face_index_buffer)."""
     T = mesh.vertices[mesh.faces]; Fn = len(T); meta = view_meta(mesh)
     hexs = np.array([[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in colors])
     A = len(colors)
     votes = np.zeros((Fn, A + 1))
     for v, src in layers.items():
-        fid = _face_index_buffer(T, meta[v])
+        fid = fids[v] if fids is not None else _face_index_buffer(T, meta[v])
         lay = src if isinstance(src, np.ndarray) else np.asarray(Image.open(src).convert("RGBA"))
-        lay = lay.astype(int)
         assert lay.shape[:2] == fid.shape, (v, lay.shape, fid.shape)
-        lab_px = np.full(fid.shape, A)
-        for i, c in enumerate(hexs):
-            lab_px[(lay[:, :, 3] > 128) & (np.abs(lay[:, :, :3] - c).sum(2) < 30)] = i
+        # same rule as evalref (alpha > 128, L1 < 30, later colours win), evaluated only on
+        # visible pixels; votes counted with bincount instead of np.add.at (identical counts)
         vis = fid > 0
-        np.add.at(votes, (fid[vis] - 1, lab_px[vis]), 1)
+        f_vis = fid[vis].astype(np.int64) - 1
+        px = lay[vis]
+        lab_px = np.full(len(f_vis), A, dtype=np.int64)
+        painted = np.flatnonzero(px[:, 3] > 128)
+        if len(painted):
+            rgb = px[painted, :3].astype(np.int16)
+            for i, c in enumerate(hexs):
+                lab_px[painted[np.abs(rgb - c).sum(1) < 30]] = i
+        votes += np.bincount(f_vis * (A + 1) + lab_px, minlength=Fn * (A + 1)).reshape(Fn, A + 1)
     seen = votes.sum(1) > 0
     lab = np.where(seen, votes.argmax(1), -2)
     lab[lab == A] = -1
     return lab
+
+
+def shaded_view(mesh, fid, view):
+    """Grey Lambert shading of the face-id buffer, RGBA uint8 (background transparent)."""
+    ax_d, sd = ev.VIEWS[view][2], ev.VIEWS[view][3]
+    n = mesh.face_normals
+    shade = 0.35 + 0.6 * np.abs(n[:, ax_d] * sd)
+    g = np.zeros(fid.shape + (4,), dtype=np.uint8)
+    vis = fid > 0
+    val = (shade[fid[vis] - 1] * 235).astype(np.uint8)
+    g[vis, 0] = val; g[vis, 1] = val; g[vis, 2] = val; g[vis, 3] = 255
+    return g

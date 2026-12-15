@@ -3,7 +3,7 @@
 Run:  cd backend && ../.venv/bin/python -m uvicorn arca.api:app --port 8765
 Env:  ARCA_DATA = folder with Model/ (and optional Eval/), default the JVAD Data folder.
 """
-import os, time
+import base64, io, os, time
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,12 +12,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from PIL import Image
 
 from .mesh_io import load_mesh
 from . import anchors as an
 from .segment import anchor_guided_segment, plain_spectral, ALGORITHM, PARAMS
 from .metrics import r1, coverage
 from . import evalref as ev
+from . import backproject as bp
 
 DATA = Path(os.environ.get("ARCA_DATA", "/Users/rendyrayana/Paper 3/JVAD/Data"))
 FRONT = Path(__file__).resolve().parents[2] / "frontend"
@@ -109,6 +111,84 @@ def segment(req: SegmentReq):
             "algorithm": ALGORITHM + (" (baseline, no anchors)" if req.baseline else ""),
             "params": PARAMS, "core_rings_used": {req.anchors[k].name: r for k, r in used.items()},
             "labels": labels.tolist(), "metrics": met}
+
+
+# ---------------------------------------------------------------- four views (spec Section 5)
+@lru_cache(maxsize=1)
+def view_fids(name):
+    m, _ = get_mesh(name)
+    T = m.vertices[m.faces]
+    meta = bp.view_meta(m)
+    return {v: bp._face_index_buffer(T, meta[v]).astype(np.int32) for v in bp.VIEW_NAMES}
+
+
+def png_bytes(arr):
+    buf = io.BytesIO(); Image.fromarray(arr).save(buf, "PNG", optimize=False, compress_level=3)
+    return buf.getvalue()
+
+
+def artifact_file(name, suffix):
+    """Data/Anchors/<Stem>_<suffix>.png if present (e.g. Barong_front_anchors.png)."""
+    stem = name.split()[0]
+    p = DATA / "Anchors" / f"{stem}_{suffix}.png"
+    return p if p.exists() else None
+
+
+@app.get("/api/views/{name}")
+def views_meta(name: str):
+    m, _ = get_mesh(name)
+    meta = bp.view_meta(m)
+    return {v: {"px": meta[v]["px"], "extent": meta[v]["extent"],
+                "has_draft": artifact_file(name, f"{v}_anchors") is not None} for v in bp.VIEW_NAMES}
+
+
+@app.get("/api/view_image/{name}/{view}")
+def view_image(name: str, view: str):
+    """Grey reference picture for painting. Uses the artifact's own grey PNG if present."""
+    if view not in bp.VIEW_NAMES:
+        raise HTTPException(404)
+    p = artifact_file(name, view)
+    if p:
+        return FileResponse(p, media_type="image/png")
+    m, _ = get_mesh(name)
+    return Response(png_bytes(bp.shaded_view(m, view_fids(name)[view], view)), media_type="image/png")
+
+
+@app.get("/api/view_layer/{name}/{view}")
+def view_layer(name: str, view: str):
+    p = artifact_file(name, f"{view}_anchors") if view in bp.VIEW_NAMES else None
+    if not p:
+        raise HTTPException(404, "no draft layer")
+    return FileResponse(p, media_type="image/png")
+
+
+class BackprojectReq(BaseModel):
+    mesh: str
+    colors: list[str]
+    layers: dict[str, str]   # view -> PNG data URL (all four views should be sent)
+
+
+@app.post("/api/backproject")
+def backproject_api(req: BackprojectReq):
+    m, _ = get_mesh(req.mesh)
+    meta = bp.view_meta(m)
+    fids = view_fids(req.mesh)
+    layers = {}
+    for v, url in req.layers.items():
+        if v not in bp.VIEW_NAMES:
+            raise HTTPException(400, f"unknown view {v}")
+        raw = base64.b64decode(url.split(",", 1)[-1])
+        arr = np.asarray(Image.open(io.BytesIO(raw)).convert("RGBA"))
+        w, h = meta[v]["px"]
+        if arr.shape[:2] != (h, w):
+            raise HTTPException(400, f"{v}: layer is {arr.shape[1]}x{arr.shape[0]}, expected {w}x{h}")
+        layers[v] = arr
+    t = time.time()
+    lab = bp.backproject(m, layers, req.colors, fids={v: fids[v] for v in layers})
+    seen = lab != -2
+    return {"anchor": lab.tolist(), "seconds": time.time() - t,
+            "coverage_faces_pct": 100 * float(seen.mean()),
+            "coverage_area_pct": 100 * float(m.area_faces[seen].sum() / m.area)}
 
 
 @app.get("/")

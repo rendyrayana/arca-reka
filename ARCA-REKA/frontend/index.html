@@ -25,6 +25,10 @@
 
   <section>
     <h2>View</h2>
+    <div class="seg" id="wsSeg" style="margin-bottom:8px">
+      <button data-w="3d" class="on">3D model</button>
+      <button data-w="views">Four views</button>
+    </div>
     <div class="seg" id="viewSeg">
       <button data-v="anchors" class="on">Anchors</button>
       <button data-v="parts">Parts</button>
@@ -82,6 +86,24 @@
   </section>
 </aside>
 <main id="view">
+  <div id="views2d" hidden>
+    <div class="vbar">
+      <div class="seg" id="viewTabs">
+        <button data-view="front" class="on">Front</button>
+        <button data-view="back">Back</button>
+        <button data-view="left">Left</button>
+        <button data-view="right">Right</button>
+      </div>
+      <label class="op">Layer <input id="layerOpacity" type="range" min="0.2" max="1" step="0.05" value="0.85"></label>
+      <span class="spacer"></span>
+      <button id="draftBtn" hidden title="Load the artifact's saved *_anchors.png layers">Load draft layers</button>
+      <button id="clearView">Clear view</button>
+      <button id="savePngs" title="Download the four layers as PNG">Save PNGs</button>
+      <button id="projBtn" class="primary">Project to mesh →</button>
+    </div>
+    <div class="stagewrap"><canvas id="stage"></canvas></div>
+    <div id="viewsInfo" class="vinfo">Paint each anchor in every view where it is visible. Wheel zooms, right-drag pans.</div>
+  </div>
   <div id="legend"></div>
   <div id="busy" hidden>Segmenting…</div>
 </main>

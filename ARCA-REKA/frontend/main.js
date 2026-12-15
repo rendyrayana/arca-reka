@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
+import { setupViews } from './views.js';
 
 // ---------------------------------------------------------------- state
 // S.anchorOf (per face) is the source of truth; anchor face lists are derived from it.
@@ -15,6 +16,7 @@ const S = {
   protect: true,        // painting does not overwrite other anchors
   paintSeconds: 0, timerOn: false, lastTick: 0,
   undo: [], redo: [],
+  workspace: '3d', viewsLoaded: false, unseen: null,
 };
 const BASE = new THREE.Color('#d8d3ca');
 const PART = ['#8fb3d9','#e3a77a','#9fcf9a','#d79bb6','#c9c27a','#a6a0d6','#7fc4bf','#e0c39d',
@@ -47,7 +49,7 @@ function resize() {
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
 }
-window.addEventListener('resize', resize); resize();
+new ResizeObserver(resize).observe(view); resize();
 renderer.setAnimationLoop(() => {
   if (dirty) { dirty = false; recolor(); }
   tickTimer();
@@ -67,6 +69,7 @@ async function loadMesh(name) {
   $('meshInfo').textContent = `${nV.toLocaleString()} vertices · ${nF.toLocaleString()} faces`;
   const d = await (await fetch('/api/anchors/' + encodeURIComponent(name))).json();
   setAnchors(d);
+  S.viewsLoaded = false; if (S.workspace === 'views') await enterViews();
   $('metrics').innerHTML = '';
   status(S.anchors.length ? 'Loaded saved anchors' : 'No anchors yet: add one and paint');
 }
@@ -146,6 +149,7 @@ function addAnchor() {
 function deleteAnchor(i) {
   if (S.anchors[i].count && !confirm(`Delete "${S.anchors[i].name}" (${S.anchors[i].count} faces)?`)) return;
   pushUndo();
+  if (S.viewsLoaded) views.erasePixels(S.anchors[i].color);
   for (let f = 0; f < S.nF; f++) { const a = S.anchorOf[f]; if (a === i) S.anchorOf[f] = -1; else if (a > i) S.anchorOf[f] = a - 1; }
   S.anchors.splice(i, 1);
   S.active = Math.min(S.active, S.anchors.length - 1);
@@ -165,7 +169,7 @@ function renderAnchorList() {
       <span class="acts"><button class="eye" title="Hide/show">${a.hidden ? '○' : '●'}</button><button class="del" title="Delete">×</button></span>`;
     li.onclick = e => { if (e.target.tagName !== 'BUTTON' && e.target.type !== 'color') { S.active = i; markActive(); } };
     li.querySelector('.nm').onchange = e => { a.name = e.target.value.trim() || a.name; };
-    li.querySelector('.sw').oninput = e => { a.color = e.target.value.toUpperCase(); dirty = true; };
+    li.querySelector('.sw').oninput = e => { const old = a.color; a.color = e.target.value.toUpperCase(); if (S.viewsLoaded) views.recolorPixels(old, a.color); dirty = true; };
     li.querySelector('.eye').onclick = () => { a.hidden = !a.hidden; renderAnchorList(); recolor(); };
     li.querySelector('.del').onclick = () => deleteAnchor(i);
     ul.appendChild(li);
@@ -246,7 +250,8 @@ function setMode(m) {
     : { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
   cursor.visible = false;
   el.style.cursor = m === 'orbit' ? 'grab' : 'crosshair';
-  if (m !== 'orbit' && S.view !== 'anchors') setView('anchors');
+  if (m !== 'orbit' && S.view !== 'anchors' && S.workspace === '3d') setView('anchors');
+  if (S.workspace === 'views') views.draw();
   S.timerOn = m !== 'orbit'; S.lastTick = performance.now();
   renderTimer();
 }
@@ -263,7 +268,11 @@ function restore(from, to) {
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? restore(S.redo, S.undo) : restore(S.undo, S.redo); }
+  if (mod && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (S.workspace === 'views') e.shiftKey ? views.redo() : views.undo();
+    else e.shiftKey ? restore(S.redo, S.undo) : restore(S.undo, S.redo);
+  }
   else if (e.key === 'b') setMode('paint');
   else if (e.key === 'e') setMode('erase');
   else if (e.key === 'v' || e.key === 'Escape') setMode('orbit');
@@ -374,7 +383,8 @@ const stem = () => S.mesh.replace(/\.obj$/i, '').replace(/\s+/g, '_');
 function anchorsJson() {
   return { mesh: S.mesh, n_faces: S.nF, method: S.method, paint_seconds: Math.round(S.paintSeconds),
     anchors: S.anchors.map((a, i) => ({ id: i, name: a.name, color: a.color, faces: facesOf(i),
-      ...(a.core_rings ? { core_rings: a.core_rings } : {}) })) };
+      ...(a.core_rings ? { core_rings: a.core_rings } : {}) })),
+    ...(S.unseen ? { unseen_faces: S.unseen } : {}) };
 }
 function exportPly() {
   const col = meshObj.geometry.attributes.color.array, nV = S.V.length / 3;
@@ -420,6 +430,43 @@ $('impFile').onchange = async e => {
   if (d.n_faces && d.n_faces !== S.nF) return status(`Face count mismatch: file ${d.n_faces}, mesh ${S.nF}`);
   setAnchors(d); S.labels = null; setView('anchors'); status(`Imported ${S.anchors.length} anchors`);
   e.target.value = '';
+};
+
+// ---------------------------------------------------------------- four-view workspace
+const views = setupViews({ S, $, status, layersChanged: () => status('Views edited: press "Project to mesh" to update the anchors') });
+async function enterViews() {
+  if (!S.viewsLoaded) { status('Rendering the four views…'); await views.load(S.mesh); S.viewsLoaded = true; status('Four views ready'); }
+  views.fitView();
+}
+async function setWorkspace(w) {
+  S.workspace = w;
+  document.querySelectorAll('#wsSeg button').forEach(b => b.classList.toggle('on', b.dataset.w === w));
+  $('views2d').hidden = w !== 'views';
+  $('viewSeg').style.display = w === 'views' ? 'none' : '';
+  if (w === 'views') await enterViews();
+}
+document.querySelectorAll('#wsSeg button').forEach(b => b.onclick = () => setWorkspace(b.dataset.w));
+document.querySelectorAll('#viewTabs button').forEach(b => b.onclick = () => views.select(b.dataset.view, true));
+$('layerOpacity').oninput = () => views.draw();
+$('draftBtn').onclick = () => views.loadDrafts();
+$('clearView').onclick = () => { if (confirm('Clear all paint in this view?')) views.clearView(); };
+$('savePngs').onclick = () => views.exportPNGs(stem());
+$('projBtn').onclick = async () => {
+  if (!S.anchors.length) return status('Add anchors first');
+  const btn = $('projBtn'); btn.disabled = true; $('busy').textContent = 'Projecting…'; $('busy').hidden = false;
+  try {
+    const d = await views.project();
+    pushUndo();
+    S.anchorOf = Int32Array.from(d.anchor, x => (x < 0 ? -1 : x));
+    S.unseen = d.anchor.reduce((u, x, f) => (x === -2 && u.push(f), u), []);
+    S.method = 'views';
+    markStale(); countFaces(); renderAnchorList(); recolor();
+    $('viewsInfo').textContent = `Projected: ${d.coverage_faces_pct.toFixed(1)}% of faces / ${d.coverage_area_pct.toFixed(1)}% of area seen in at least one view; ` +
+      `${S.unseen.length.toLocaleString()} faces never seen (left unanchored).`;
+    status(`Anchors projected from four views (${d.seconds.toFixed(1)} s). Coverage ${d.coverage_faces_pct.toFixed(1)}% of faces`);
+    await setWorkspace('3d'); setView('anchors');
+  } catch (e) { status('Error: ' + e.message); }
+  finally { btn.disabled = false; $('busy').hidden = true; $('busy').textContent = 'Segmenting…'; }
 };
 
 setMode('orbit');
