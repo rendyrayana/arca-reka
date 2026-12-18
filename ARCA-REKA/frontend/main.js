@@ -1002,7 +1002,7 @@ const sel = $('meshSel');
 sel.innerHTML = list.map(n => `<option>${esc(n)}</option>`).join('');
 if (list.length) await loadMesh(list[0]);
 window.ARCA = S;   // debugging
-window.ARCA_VIEW = { camera, controls, scene };   // used by the demo recorder
+window.ARCA_VIEW = { camera, controls, scene, get mesh() { return meshObj; }, redraw() { dirty = true; } };   // used by the demo recorder
 
 // Flatness only matters for anchor-safe flat cuts
 function syncFlatRow() { $('flatRow').hidden = $('smoothIn').value !== 'flat'; }
