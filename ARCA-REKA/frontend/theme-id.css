@@ -1,0 +1,49 @@
+/* "Nusantara" theme: active only while <body class="theme-id">. To revert for good, delete this file
+   and its <link> plus the theme toggle in index.html / main.js. Plain textile geometry only, no sacred imagery. */
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
+body.theme-id {
+  --bg: #ebe6dc;          /* limestone */
+  --panel: #fbf8f2;       /* paper */
+  --ink: #221a14; --ink-2: #4b3f33; --muted: #85786a;
+  --line: #e4dccd; --line-2: #d3c7b3;
+  --stage: #e9e3d8;       /* 3D view background, read by main.js */
+  --accent: #7a3412;      /* soga brown */
+  --accent-2: #93451d; --accent-soft: #f3e5d8;
+  --indigo: #24416b;      /* tarum indigo */
+  --gold: #b8862b;        /* prada gold */
+  --ok: #8a6418; --ok-soft: #f6eedb;
+  font-family: "Plus Jakarta Sans", -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+body.theme-id h2 { font-weight: 700; letter-spacing: -.015em; }
+body.theme-id h3 { color: var(--indigo); letter-spacing: .1em; }
+
+/* header: thin tumpal (row of small triangles) along the bottom edge */
+body.theme-id #top { position: relative; border-bottom: 0; }
+body.theme-id #top::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 6px; pointer-events: none; z-index: 4;
+  background: linear-gradient(135deg, var(--accent) 25%, transparent 25%) 0 0 / 12px 12px,
+              linear-gradient(225deg, var(--accent) 25%, transparent 25%) 0 0 / 12px 12px;
+  opacity: .55;
+}
+
+/* steps: indigo when current, gold tick when done, tumpal triangle between steps */
+body.theme-id #steps button.on { color: var(--indigo); background: #e5e9f0; }
+body.theme-id #steps button.on i { background: var(--indigo); border-color: var(--indigo); }
+body.theme-id #steps button.done:not(.on) i { background: var(--gold); border-color: var(--gold); }
+body.theme-id #steps .chev { width: 14px; height: 9px; background: none; border: 0;
+  clip-path: polygon(0 0, 100% 50%, 0 100%); background-color: var(--line-2); }
+
+/* controls */
+body.theme-id .seg button.on { color: var(--indigo); }
+body.theme-id .btn.primary { box-shadow: inset 0 -2px 0 rgba(0,0,0,.15); }
+body.theme-id .headline.ok { border-left: 3px solid var(--gold); }
+body.theme-id input[type=range] { accent-color: var(--accent); }
+body.theme-id #panel { background: var(--panel); }
+
+body.theme-id #viewBar, body.theme-id #camBar, body.theme-id #tools, body.theme-id #legend { background: rgba(251,248,242,.96); }
+
+/* theme toggle (always visible) */
+#themeBtn { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--ink-2); }
+#themeBtn:hover { color: var(--ink); }
+body.figure #themeBtn { display: none; }

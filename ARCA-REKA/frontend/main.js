@@ -1006,3 +1006,14 @@ window.ARCA = S;   // debugging
 // Flatness only matters for anchor-safe flat cuts
 function syncFlatRow() { $('flatRow').hidden = $('smoothIn').value !== 'flat'; }
 $('smoothIn').addEventListener('change', syncFlatRow); syncFlatRow();
+
+// Nusantara theme on/off (theme-id.css); remembered in this browser
+function applyTheme(on) {
+  document.body.classList.toggle('theme-id', on);
+  $('themeBtn').textContent = on ? 'Nusantara ✓' : 'Nusantara';
+  localStorage.setItem('arca-theme', on ? 'id' : 'plain');
+  scene.background = new THREE.Color(on ? getComputedStyle(document.body).getPropertyValue('--stage').trim() : '#f3f1ed');
+  dirty = true;
+}
+$('themeBtn').onclick = () => applyTheme(!document.body.classList.contains('theme-id'));
+applyTheme(localStorage.getItem('arca-theme') !== 'plain');
