@@ -16,6 +16,7 @@ W_ANCHOR = 6.0        # anchor area cut weighs this much more than segmentation 
 W_ISLAND = 0.04       # cost of each extra piece a cut makes on one side
 MAX_ANCHOR_CUT = 0.05  # a cut may not cut more than this share of the piece's anchor area
 MAX_MISMATCH = 0.12
+ANCHOR_TOL = 0.03    # a plane may graze at most 1% of any one anchor (its border strip)
 TINY = 0.004          # bits smaller than this share of the model are given to a neighbour
 
 
@@ -62,6 +63,8 @@ def _score(C, A, lab, anc, f, labs, cand, major):
             G = np.zeros((m.sum(), len(ua))); G[np.arange(m.sum()), gi] = a[m]
             gp = G.T @ side[m]; gt = G.sum(0)[:, None]
             cut = np.minimum(gp, gt - gp).sum(0) / max(gt.sum(), 1e-12)
+            worst = (np.minimum(gp, gt - gp) / np.maximum(gt, 1e-12)).max(0)
+            ok &= worst <= ANCHOR_TOL                    # a plane may not cut into any anchor
     s = mis + W_ANCHOR * cut
     s[~ok] = np.inf
     return s, mis, cut
@@ -79,6 +82,10 @@ def _major_labels(f, lab, A, total_area):
 def flat_parts(mesh: trimesh.Trimesh, labels: np.ndarray, st: PrintSettings, anchor=None, log=None):
     V = np.asarray(mesh.vertices, float); F = np.asarray(mesh.faces, np.int64)
     lab = np.asarray(labels); anc = None if anchor is None else np.asarray(anchor)
+    if anc is not None and (anc >= 0).mean() > 0.9:  # anchors cover the model: they are the parts
+        from .anchorfill import clean_anchors
+        anc, _ = clean_anchors(mesh, anc)
+        lab = anc
     scale = st.height_mm / float(np.ptp(V[:, st.up_axis]))
     W = _to_manifold(cap_part(V, F))
     if W is None:
@@ -158,6 +165,32 @@ def flat_parts(mesh: trimesh.Trimesh, labels: np.ndarray, st: PrintSettings, anc
         pieces = _merge_tiny(pieces, vol0)
         _assign_faces(pieces, C, F, V)
 
+    # pieces no plane could split cleanly: split them along the anchor borders instead
+    if anc is not None:
+        from .printing import build_parts
+        exact, _ = build_parts(mesh, lab, st, lab)
+        lo0 = V.min(0)
+        E = {}
+        for ep in exact:
+            M = _to_manifold(ep.mesh)
+            if M is not None:
+                E[ep.index] = M.scale([1 / scale] * 3).translate(lo0.tolist())
+        out = []
+        for p in pieces:
+            L = _major_labels(p["f"], lab, A, total_area)
+            if len(L) < 2:
+                out.append(p); continue
+            subs = []
+            for k in np.unique(lab[p["f"]]):
+                if k in E:
+                    for c in (p["M"] ^ E[k]).decompose():
+                        if c.volume() > 1e-9 * vol0:
+                            subs.append({"M": c, "curved": True})
+            if sum(1 for q in subs if q["M"].volume() > TINY * vol0) < 2:
+                out.append(p); continue
+            out += subs
+        pieces = _merge_tiny(out, vol0)
+        _assign_faces(pieces, C, F, V)
     # part ids: the segmented part each piece mostly holds (unique), else a spare id
     used, parts = set(), []
     piece_of = np.full(len(F), -1)
@@ -233,3 +266,84 @@ def _fit_report(lab, piece_of, anc, A):
             split += int(w.sum() - w.max() > 0.02 * w.sum())
         out.update(anchor_area_cut_pct=float(round(100 * cut_area / max(tot, 1e-12), 2)), anchors_split=split)
     return out
+
+
+def flat_from_anchors(mesh: trimesh.Trimesh, anchor: np.ndarray, st: PrintSettings, tol=0.01, log=None):
+    """Parts = anchor regions. Start from cuts that follow the anchor borders exactly, then make each
+    joint between two neighbours flat wherever one plane separates them without cutting either anchor
+    by more than `tol` of its area. Joints no plane can make stay curved."""
+    from .anchorfill import clean_anchors
+    from .printing import build_parts
+    V = np.asarray(mesh.vertices, float); F = np.asarray(mesh.faces, np.int64)
+    lab, _ = clean_anchors(mesh, np.asarray(anchor))
+    scale = st.height_mm / float(np.ptp(V[:, st.up_axis]))
+    lo0 = V.min(0)
+    exact, _ = build_parts(mesh, lab, st, lab)
+    E = {}
+    for ep in exact:
+        M = _to_manifold(ep.mesh)
+        if M is not None:
+            E[ep.index] = M.scale([1 / scale] * 3).translate(lo0.tolist())
+    C = V[F].mean(1); A = mesh.area_faces
+    diag = float(np.linalg.norm(np.ptp(V, 0)))
+    fa = mesh.face_adjacency; ea = mesh.face_adjacency_edges
+    la, lb = lab[fa[:, 0]], lab[fa[:, 1]]
+    bnd = la != lb
+    mid = V[ea[bnd]].mean(1)
+    pk = np.minimum(la[bnd], lb[bnd]) * 1000 + np.maximum(la[bnd], lb[bnd])
+    keys, cnt = np.unique(pk, return_counts=True)
+    joints = []
+    for k in keys[np.argsort(-cnt)]:
+        a, b = divmod(int(k), 1000)
+        pts = mid[pk == k]
+        if len(pts) < 8 or a not in E or b not in E:
+            continue
+        fa_ = np.flatnonzero(lab == a); fb_ = np.flatnonzero(lab == b)
+        ff = np.r_[fa_, fb_]; isa = np.r_[np.ones(len(fa_), bool), np.zeros(len(fb_), bool)]
+        cand = _candidates(C, ff, lab, [pts], diag)
+        N = np.array([n for n, _ in cand]); D = np.array([d for _, d in cand])
+        side = (C[ff] @ N.T - D) > 0
+        w = A[ff][:, None]
+        Aa, Ab = A[fa_].sum(), A[fb_].sum()
+        a_hi = (w * side)[isa].sum(0) / Aa            # share of a above the plane
+        b_hi = (w * side)[~isa].sum(0) / Ab
+        # a above & b below, or the other way round
+        c1 = np.maximum(1 - a_hi, b_hi); c2 = np.maximum(a_hi, 1 - b_hi)
+        cost = np.minimum(c1, c2)
+        j = int(np.argmin(cost))
+        info = {"pair": [a + 1, b + 1], "flat": False, "anchor_cut_pct": round(100 * float(cost[j]), 2)}
+        if cost[j] <= tol:
+            n, d = cand[j]
+            if c2[j] < c1[j]:
+                n, d = -n, -d                              # make "above" the side of a
+            U = E[a] + E[b]
+            hi, lo_ = U.split_by_plane(n.tolist(), d)
+            pa = [c for c in hi.decompose() if c.volume() > 1e-9]
+            pb = [c for c in lo_.decompose() if c.volume() > 1e-9]
+            big = lambda P: sum(1 for c in P if c.volume() > 0.02 * U.volume())
+            if big(pa) == 1 and big(pb) == 1:
+                # stray bits on the wrong side go back to their own part's main piece
+                ia = int(np.argmax([c.volume() for c in pa])); ib = int(np.argmax([c.volume() for c in pb]))
+                ma, mb = pa[ia], pb[ib]
+                for i, c in enumerate(pa):
+                    if i != ia:
+                        mb = mb + c
+                for i, c in enumerate(pb):
+                    if i != ib:
+                        ma = ma + c
+                E[a], E[b] = ma, mb
+                info["flat"] = True
+        joints.append(info)
+        if log:
+            log(f"joint {a + 1}/{b + 1}: {'flat' if info['flat'] else 'curved'} (best plane cuts {info['anchor_cut_pct']}%)")
+    parts = []
+    for k in sorted(E):
+        m = _from_manifold(E[k]); m.apply_translation(-lo0); m.apply_scale(scale)
+        parts.append(Part(int(k), m))
+    info = [{"part": p.index + 1, "faces": int(len(p.mesh.faces)), "watertight": bool(p.mesh.is_watertight),
+             "pieces": sum(1 for c in E[p.index].decompose() if c.volume() > 1e-9),
+             "volume_cm3": round(float(abs(p.mesh.volume)) / 1000, 2),
+             "size_mm": [round(float(x), 1) for x in p.mesh.extents]} for p in parts]
+    nflat = sum(j["flat"] for j in joints)
+    return parts, {"mode": "flat", "scale_mm_per_unit": scale, "height_mm": st.height_mm, "parts": info,
+                   "joints": [], "contacts": joints, "flat_joints": nflat, "curved_joints": len(joints) - nflat}

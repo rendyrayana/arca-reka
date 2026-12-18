@@ -319,8 +319,11 @@ def build_print(req: PrintReq):
             a, _ = clean_anchors(m, A)
             parts, report = pr.build_parts(m, a, st, a)
         elif req.mode == "flat":
-            from .flatcut import flat_parts
-            parts, report = flat_parts(m, L, st, A)
+            from .flatcut import flat_parts, flat_from_anchors
+            if A is not None and (A >= 0).mean() > 0.9:    # anchors cover the model: parts = anchors
+                parts, report = flat_from_anchors(m, A, st)
+            else:
+                parts, report = flat_parts(m, L, st, A)
         else:
             parts, report = pr.build_parts(m, L, st, A)
     except RuntimeError as e:

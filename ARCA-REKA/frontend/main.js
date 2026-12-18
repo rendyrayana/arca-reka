@@ -805,7 +805,9 @@ function clearPrint() {
   renderPrint();
 }
 async function makePrint() {
-  const byAnchors = $('smoothIn').value === 'anchors';
+  let painted = 0; for (const x of S.anchorOf) if (x >= 0) painted++;
+  const covered = painted > 0.9 * S.nF;                 // anchors cover the model: flat cuts use them as parts
+  const byAnchors = $('smoothIn').value === 'anchors' || ($('smoothIn').value === 'flat' && covered);
   if (!S.labels && !byAnchors) return toast('Segment first', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
   if (S.stale) toast('Anchors changed since the last segmentation: the kit uses the last result');
   const body = { mesh: S.mesh, labels: byAnchors ? Array.from(S.anchorOf, x => Math.max(x, 0)) : Array.from(S.labels), height_mm: +$('printH').value,
