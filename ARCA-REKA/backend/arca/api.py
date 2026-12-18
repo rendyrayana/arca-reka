@@ -350,6 +350,9 @@ def build_print(req: PrintReq):
 class PegReq(BaseModel):
     clearance_mm: float = 0.2
     wall_mm: float = 1.2
+    count: str = "auto"          # auto, 1, 2, 3 pegs per joint
+    size: str = "medium"         # small, medium, large
+    shape: str = "round"         # round, hex, square
 
 
 @app.post("/api/print/{token}/pegs")
@@ -361,7 +364,11 @@ def print_pegs(token: str, req: PegReq):
     if not (0 <= req.clearance_mm <= 1):
         raise HTTPException(400, "clearance must be 0-1 mm")
     t = time.time()
-    parts, joints = add_pegs(k["parts"], clearance_mm=req.clearance_mm, wall_mm=req.wall_mm)
+    from .pegs import SIZES, SHAPES
+    if req.count not in ("auto", "1", "2", "3") or req.size not in SIZES or req.shape not in SHAPES:
+        raise HTTPException(400, "unknown peg option")
+    parts, joints = add_pegs(k["parts"], clearance_mm=req.clearance_mm, wall_mm=req.wall_mm,
+                             count=req.count, size=req.size, shape=req.shape)
     report = copy.deepcopy(k["report"]); report["joints"] = joints
     report["seconds"] = round(time.time() - t, 1)
     st = dataclasses.replace(k["st"], joints=True, clearance_mm=req.clearance_mm, wall_mm=req.wall_mm)

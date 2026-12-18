@@ -134,9 +134,9 @@ def _from_manifold(M) -> trimesh.Trimesh:
     return trimesh.Trimesh(np.asarray(mm.vert_properties)[:, :3], np.asarray(mm.tri_verts), process=False)
 
 
-def _cylinder(p0: np.ndarray, axis: np.ndarray, r: float, h0: float, h1: float):
+def _cylinder(p0: np.ndarray, axis: np.ndarray, r: float, h0: float, h1: float, seg: int = 48):
     """Cylinder of radius r along unit axis, from p0 + h0*axis to p0 + h1*axis."""
-    cyl = mf.Manifold.cylinder(h1 - h0, r, r, 48).translate([0, 0, h0])
+    cyl = mf.Manifold.cylinder(h1 - h0, r, r, seg).translate([0, 0, h0])
     z = np.array([0, 0, 1.0])
     v = np.cross(z, axis)
     s, c = np.linalg.norm(v), float(np.dot(z, axis))

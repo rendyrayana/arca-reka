@@ -904,7 +904,7 @@ async function makePegs() {
   $('pegBtn').disabled = true; busy('Adding pegs and sockets…');
   try {
     const r = await fetch(`/api/print/${S.print.token}/pegs`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clearance_mm: +$('clearIn').value }) });
+      body: JSON.stringify({ clearance_mm: +$('clearIn').value, count: $('pegCount').value, size: $('pegSize').value, shape: $('pegShape').value }) });
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
     S.kit = await r.json();
     await loadPrintPreview(S.kit.token);
@@ -929,7 +929,7 @@ function renderKit() {
     <div class="headline ok"><svg><use href="#i-check"/></svg><div><b>${ok.length} pegs</b>
       <span>${new Set(ok.map(j => j.pair.join('-'))).size} of ${new Set(K.joints.map(j => j.pair.join('-'))).size} touching pairs joined; fit ${$('clearIn').selectedOptions[0].text.toLowerCase()}.</span></div></div>
     <details class="more" open><summary>Pegs</summary><ul class="jl">
-      ${ok.map(j => `<li><span>Part ${j.peg_on} → ${j.socket_in}</span><span class="muted">⌀${j.diameter_mm} × ${j.depth_mm} mm</span></li>`).join('')}
+      ${ok.map(j => `<li><span>Part ${j.peg_on} → ${j.socket_in}</span><span class="muted">${j.shape && j.shape !== 'round' ? j.shape + ' ' : ''}⌀${j.diameter_mm} × ${j.depth_mm} mm</span></li>`).join('')}
       ${skipped.map(j => `<li><span>Parts ${j.pair[0]} / ${j.pair[1]}</span><span class="muted">${esc(j.why)}</span></li>`).join('')}
     </ul></details>`;
   dl.innerHTML = `<p class="hint" style="margin-top:0">${K.parts.length} solid parts, ${K.height_mm} mm tall, ${K === S.print ? 'no joints (glue)' : ok.length + ' pegs'}.</p>

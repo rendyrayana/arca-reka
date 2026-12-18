@@ -50,7 +50,15 @@ def _sites(ma, tri):
     return C, cKDTree(em).query(C)[0]
 
 
-def add_pegs(parts: list[Part], clearance_mm=0.2, wall_mm=1.2, max_r=4.0, min_r=1.5):
+SIZES = {"small": (2.5, 1.2), "medium": (4.0, 1.5), "large": (6.0, 2.0)}       # max, min radius (mm)
+SHAPES = {"round": 48, "hex": 6, "square": 4}                                   # sides; flat sides stop a part turning
+
+
+def add_pegs(parts: list[Part], clearance_mm=0.2, wall_mm=1.2, count="auto", size="medium", shape="round"):
+    max_r, min_r = SIZES[size]
+    seg = SHAPES[shape]
+    k = 1.0 / np.cos(np.pi / seg)          # circumradius so a flat-sided peg is as thick as the round one
+    n_max = 3 if count == "auto" else int(count)
     rng = np.random.default_rng(0)
     M = {p.index: _to_manifold(p.mesh) for p in parts}
     mesh = {p.index: p.mesh for p in parts}
@@ -73,29 +81,29 @@ def add_pegs(parts: list[Part], clearance_mm=0.2, wall_mm=1.2, max_r=4.0, min_r=
             C, bd = _sites(mesh[a], tri)
             order = np.argsort(-bd)
             placed = []
-            for want in (1, 2):
-                if want == 2 and area < 400:
+            for want in range(1, n_max + 1):
+                if count == "auto" and want > (2 if area >= 400 else 1):
                     break
                 done = False
                 for i in order[:60]:
                     p = C[i]
-                    if any(np.linalg.norm(p - q) < 4 * max_r + 6 for q, _ in placed):
+                    if any(np.linalg.norm(p - q) < (4 * max_r + 6 if count == "auto" else 2 * (q_r + wall_mm + clearance_mm) + 2 * max_r) for q, q_r in placed):
                         continue
                     for r in np.arange(min(max_r, bd[i] - wall_mm - clearance_mm), min_r - 1e-6, -0.5):
-                        L = float(min(8.0, max(3.0, 2 * r)))
+                        L = float(min(2.2 * max_r, max(3.0, 2 * r)))
                         shell = _cylinder(p, axis, r + clearance_mm + wall_mm, 0.0, L + clearance_mm + wall_mm)
                         base = _cylinder(p, -axis, r + wall_mm, 0.0, 2.0 + wall_mm)
                         if (shell ^ M[sock_in]).volume() < 0.96 * shell.volume():
                             continue
                         if (base ^ M[peg_on]).volume() < 0.96 * base.volume():
                             continue
-                        peg = _cylinder(p, axis, r, -2.0, L)
-                        sock = _cylinder(p, axis, r + clearance_mm, -0.01, L + clearance_mm)
+                        peg = _cylinder(p, axis, k * r, -2.0, L, seg)
+                        sock = _cylinder(p, axis, k * (r + clearance_mm), -0.01, L + clearance_mm, seg)
                         M[sock_in] = M[sock_in] - sock
                         M[peg_on] = M[peg_on] + (peg - M[sock_in])
                         placed.append((p, r))
                         report.append({"pair": [a + 1, b + 1], "ok": True, "peg_on": peg_on + 1, "socket_in": sock_in + 1,
-                                       "diameter_mm": round(2 * float(r), 1), "depth_mm": round(L, 1)})
+                                       "diameter_mm": round(2 * float(r), 1), "depth_mm": round(L, 1), "shape": shape})
                         done = True
                         break
                     if done:

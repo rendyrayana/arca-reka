@@ -150,6 +150,24 @@
           </select>
         </div>
         <div class="row">
+          <label for="pegCount">Per joint</label>
+          <select id="pegCount" title="How many pegs on each shared face; where a face is too small, fewer are placed">
+            <option value="auto" selected>Auto (1–2)</option><option value="1">1 peg</option><option value="2">Up to 2</option><option value="3">Up to 3</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="pegSize">Size</label>
+          <select id="pegSize">
+            <option value="small">Small (up to ⌀5 mm)</option><option value="medium" selected>Medium (up to ⌀8 mm)</option><option value="large">Large (up to ⌀12 mm)</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="pegShape">Shape</label>
+          <select id="pegShape" title="Flat-sided pegs stop the part from turning">
+            <option value="round" selected>Round</option><option value="hex">Hexagon</option><option value="square">Square</option>
+          </select>
+        </div>
+        <div class="row">
           <button id="pegBtn" class="btn primary">Add pegs</button>
           <button id="pegOff" class="btn ghost">No joints (glue)</button>
         </div>
