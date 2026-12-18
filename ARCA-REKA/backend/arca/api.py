@@ -309,7 +309,7 @@ def build_print(req: PrintReq):
         raise HTTPException(400, f"labels has {len(L)} entries, the scan has {len(m.faces)} faces")
     if not (20 <= req.height_mm <= 2000) or not (0 <= req.clearance_mm <= 1):
         raise HTTPException(400, "height must be 20-2000 mm and clearance 0-1 mm")
-    st = pr.PrintSettings(height_mm=req.height_mm, joints=req.joints, clearance_mm=req.clearance_mm,
+    st = pr.PrintSettings(height_mm=req.height_mm, joints=False, clearance_mm=req.clearance_mm,
                          smooth_mm=min(max(req.smooth_mm, 0.0), 10.0))
     t = time.time()
     try:
@@ -342,9 +342,34 @@ def build_print(req: PrintReq):
     token = uuid.uuid4().hex[:12]
     PRINT_KITS[token] = {"parts": parts, "report": report, "stem": Path(req.mesh).stem.replace(" ", "_"),
                          "st": st, "lo": np.asarray(m.vertices).min(0)}
-    while len(PRINT_KITS) > 3:
+    while len(PRINT_KITS) > 4:
         PRINT_KITS.popitem(last=False)
     return {"token": token, **report}
+
+
+class PegReq(BaseModel):
+    clearance_mm: float = 0.2
+    wall_mm: float = 1.2
+
+
+@app.post("/api/print/{token}/pegs")
+def print_pegs(token: str, req: PegReq):
+    """Add peg-and-socket joints to a filled kit; makes a new kit (the plain one stays)."""
+    import copy, dataclasses
+    from .pegs import add_pegs
+    k = _kit(token)
+    if not (0 <= req.clearance_mm <= 1):
+        raise HTTPException(400, "clearance must be 0-1 mm")
+    t = time.time()
+    parts, joints = add_pegs(k["parts"], clearance_mm=req.clearance_mm, wall_mm=req.wall_mm)
+    report = copy.deepcopy(k["report"]); report["joints"] = joints
+    report["seconds"] = round(time.time() - t, 1)
+    st = dataclasses.replace(k["st"], joints=True, clearance_mm=req.clearance_mm, wall_mm=req.wall_mm)
+    new = uuid.uuid4().hex[:12]
+    PRINT_KITS[new] = {**k, "parts": parts, "report": report, "st": st}
+    while len(PRINT_KITS) > 4:
+        PRINT_KITS.popitem(last=False)
+    return {"token": new, **report}
 
 
 def _kit(token):

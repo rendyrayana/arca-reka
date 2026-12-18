@@ -37,7 +37,11 @@
     <span class="chev"></span>
     <button data-step="segment"><i>2</i>Segment</button>
     <span class="chev"></span>
-    <button data-step="review"><i>3</i>Review &amp; export</button>
+    <button data-step="fill"><i>3</i>Fill</button>
+    <span class="chev"></span>
+    <button data-step="joints"><i>4</i>Joints</button>
+    <span class="chev"></span>
+    <button data-step="export"><i>5</i>Export</button>
   </nav>
   <div class="right">
     <span id="saveState" class="save" title="Your work is saved automatically">Saved</span>
@@ -102,48 +106,41 @@
         <div id="metrics"><p class="muted">Segment to see the numbers.</p></div>
         <label class="check"><input type="checkbox" id="baseChk"> Baseline: segment without anchors</label>
       </details>
-      <div class="next"><button class="btn ghost" data-goto="mark">← Anchors</button><button class="btn primary" data-goto="review">Next: Review →</button></div>
+      <div class="next"><button class="btn ghost" data-goto="mark">← Anchors</button><button class="btn primary" data-goto="fill">Next: Fill →</button></div>
+    </div>
+
+    <!-- shared view controls (moved into the current step by setStep) -->
+    <div class="group" id="showGroup" style="border-top:0;margin-top:6px">
+      <h3>Show</h3>
+      <div class="seg full" id="viewSeg">
+        <button data-v="anchors">Anchors</button>
+        <button data-v="parts">Parts</button>
+        <button data-v="split">Side by side</button>
+      </div>
+      <div class="row slider" title="Pull the parts apart">
+        <label for="explodeIn">Explode</label>
+        <input id="explodeIn" type="range" min="0" max="1.5" step="0.05" value="0">
+        <span id="explodeVal" class="val">0%</span>
+      </div>
+      <div class="row slider">
+        <label for="lineW">Outlines</label>
+        <input id="lineW" type="range" min="0" max="5" step="0.5" value="1.5">
+        <span id="lineWVal" class="val">1.5 px</span>
+      </div>
     </div>
 
     <!-- step 3 ------------------------------------------------------------------>
-    <div class="step" data-step="review" hidden>
-      <h2>Review &amp; export</h2>
-      <div class="group" style="border-top:0;margin-top:6px">
-        <h3>Show</h3>
-        <div class="seg full" id="viewSeg">
-          <button data-v="anchors">Anchors</button>
-          <button data-v="parts">Parts</button>
-          <button data-v="split">Side by side</button>
-        </div>
-        <div class="row slider" title="Pull the parts apart">
-          <label for="explodeIn">Explode</label>
-          <input id="explodeIn" type="range" min="0" max="1.5" step="0.05" value="0">
-          <span id="explodeVal" class="val">0%</span>
-        </div>
-        <div class="row slider">
-          <label for="lineW">Outlines</label>
-          <input id="lineW" type="range" min="0" max="5" step="0.5" value="1.5">
-          <span id="lineWVal" class="val">1.5 px</span>
-        </div>
-      </div>
-
+    <div class="step" data-step="fill" hidden>
+      <h2>Fill</h2>
+      <p class="hint">Turns each part into a closed solid, like the original statue, ready to 3D print.</p>
       <div class="group" id="printGroup">
-        <h3>3D print</h3>
-        <p class="hint" style="margin-top:0">Turns each part into a closed solid, like the original. Glue the parts together, or tick joints to add pegs.</p>
         <div class="row">
           <label for="printH">Model height</label>
           <input id="printH" type="number" min="40" max="1000" step="10" value="200" class="num"> <span class="muted">mm</span>
         </div>
-        <label class="check"><input type="checkbox" id="jointChk"> Add peg-and-socket joints</label>
-        <div class="row">
-          <label for="clearIn">Fit</label>
-          <select id="clearIn">
-            <option value="0.1">Tight (0.1 mm)</option><option value="0.2" selected>Normal (0.2 mm)</option><option value="0.3">Loose (0.3 mm)</option>
-          </select>
-        </div>
         <div class="row">
           <label for="smoothIn">Cuts</label>
-          <select id="smoothIn" title="Flat: straight planar cuts that glue flush. Smooth: cuts follow the segmentation exactly, with curved inner faces">
+          <select id="smoothIn" title="How the solid is cut where parts meet inside">
             <option value="anchors" selected>Follow anchors (exact)</option><option value="flat">Flat (anchor-safe)</option><option value="planes">Flat (whole planes)</option><option value="1.5">Smooth (1.5 mm)</option><option value="3">Smoother (3 mm)</option><option value="5">Smoothest (5 mm)</option>
           </select>
         </div>
@@ -153,12 +150,41 @@
             <option value="0.01">Strict (anchors first)</option><option value="0.03" selected>Balanced</option><option value="0.06">More flat</option>
           </select>
         </div>
-        <button id="printBtn" class="btn primary block">Make printable parts</button>
+        <button id="printBtn" class="btn primary block">Fill solid parts</button>
         <div id="printResult"></div>
       </div>
+      <div class="next"><button class="btn ghost" data-goto="segment">← Segment</button><button class="btn primary" data-goto="joints">Next: Joints →</button></div>
+    </div>
 
+    <!-- step 4 ------------------------------------------------------------------>
+    <div class="step" data-step="joints" hidden>
+      <h2>Joints</h2>
+      <p class="hint">Adds a peg on one part and a matching socket in its neighbour wherever two parts touch, so the kit snaps together. Skip this step to glue the parts instead.</p>
       <div class="group">
-        <h3>Export</h3>
+        <div class="row">
+          <label for="clearIn">Fit</label>
+          <select id="clearIn">
+            <option value="0.1">Tight (0.1 mm)</option><option value="0.2" selected>Normal (0.2 mm)</option><option value="0.3">Loose (0.3 mm)</option>
+          </select>
+        </div>
+        <div class="row">
+          <button id="pegBtn" class="btn primary">Add pegs</button>
+          <button id="pegOff" class="btn ghost">No joints (glue)</button>
+        </div>
+        <div id="jointResult"></div>
+      </div>
+      <div class="next"><button class="btn ghost" data-goto="fill">← Fill</button><button class="btn primary" data-goto="export">Next: Export →</button></div>
+    </div>
+
+    <!-- step 5 ------------------------------------------------------------------>
+    <div class="step" data-step="export" hidden>
+      <h2>Export</h2>
+      <div class="group" style="border-top:0">
+        <h3>Print kit</h3>
+        <div id="kitDl"><p class="muted">Fill the solid parts first.</p></div>
+      </div>
+      <div class="group">
+        <h3>Data</h3>
         <ul class="exports">
           <li><button id="expAnch" class="btn"><svg class="ic"><use href="#i-download"/></svg>anchors.json</button><span>Anchor faces, colours, painting time</span></li>
           <li><button id="expLab" class="btn"><svg class="ic"><use href="#i-download"/></svg>labels.json</button><span>Part label per face, settings</span></li>
@@ -166,7 +192,6 @@
           <li><button id="savePngs" class="btn"><svg class="ic"><use href="#i-download"/></svg>Four-view layers</button><span>The painted PNGs (if any)</span></li>
         </ul>
       </div>
-
       <div class="group">
         <h3>Figure image</h3>
         <div class="row">
@@ -185,7 +210,7 @@
         </div>
         <p class="hint">Figure mode hides help and controls for a clean screenshot. The saved image includes titles and the part legend.</p>
       </div>
-      <div class="next"><button class="btn ghost" data-goto="segment">← Segment</button><span></span></div>
+      <div class="next"><button class="btn ghost" data-goto="joints">← Joints</button><span></span></div>
     </div>
   </aside>
 

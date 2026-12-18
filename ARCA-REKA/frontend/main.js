@@ -424,7 +424,9 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'v' || e.key === 'Escape') setMode('orbit');
   else if (e.key === '1') setStep('mark');
   else if (e.key === '2') setStep('segment');
-  else if (e.key === '3') setStep('review');
+  else if (e.key === '3') setStep('fill');
+  else if (e.key === '4') setStep('joints');
+  else if (e.key === '5') setStep('export');
   else if (e.key === '[' || e.key === ']') {
     const r = $('radIn'); r.value = Math.max(+r.min, Math.min(+r.max, +r.value + (e.key === ']' ? 0.5 : -0.5))); setRadius(+r.value);
     if (S.workspace === 'views') views.draw();
@@ -562,6 +564,10 @@ function setStep(st) {
   S.step = st;
   document.querySelectorAll('#steps [data-step]').forEach(b => b.classList.toggle('on', b.dataset.step === st));
   document.querySelectorAll('#panel .step').forEach(d => d.hidden = d.dataset.step !== st);
+  const cur = document.querySelector(`#panel .step[data-step="${st}"]`), sg = $('showGroup');
+  if (st === 'mark' || st === 'segment') sg.hidden = true;           // view controls live in steps 3-5
+  else { sg.hidden = false; (cur.querySelector(':scope > p.hint') || cur.querySelector('h2')).after(sg); }
+  renderKit();
   $('tools').hidden = st !== 'mark';
   if (st !== 'mark') {
     if (S.mode !== 'orbit') setMode('orbit');
@@ -574,6 +580,8 @@ function updateSteps() {
   const b = q => document.querySelector(`#steps [data-step="${q}"]`);
   b('mark').classList.toggle('done', S.anchors.some(a => a.count > 0));
   b('segment').classList.toggle('done', !!S.labels && !S.stale);
+  b('fill').classList.toggle('done', !!S.print);
+  b('joints').classList.toggle('done', !!S.kit && S.kit !== S.print);
 }
 document.querySelectorAll('#steps [data-step]').forEach(b => b.onclick = () => setStep(b.dataset.step));
 document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => setStep(b.dataset.goto));
@@ -800,9 +808,9 @@ $('projBtn').onclick = async () => {
 // The server closes each part into a solid (interior split by nearest surface), adds pegs and
 // sockets, and keeps the kit for download. The parts pane can show those solids instead of shells.
 function clearPrint() {
-  S.print = null; S.showSolid = false;
+  S.print = null; S.kit = null; S.showSolid = false;
   if (printObj) { scene.remove(printObj); printObj.geometry.dispose(); printObj = null; }
-  renderPrint();
+  renderPrint(); renderKit();
 }
 async function makePrint() {
   let painted = 0; for (const x of S.anchorOf) if (x >= 0) painted++;
@@ -812,24 +820,25 @@ async function makePrint() {
   if (!S.labels && !byAnchors) return toast('Segment first', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
   if (S.stale) toast('Anchors changed since the last segmentation: the kit uses the last result');
   const body = { mesh: S.mesh, labels: byAnchors ? Array.from(S.anchorOf, x => Math.max(x, 0)) : Array.from(S.labels), height_mm: +$('printH').value,
-    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value, mode: ['flat', 'anchors', 'planes'].includes(cm) ? cm : 'smooth', labels_are_anchors: byAnchors, smooth_mm: isNaN(+$('smoothIn').value) ? 3 : +$('smoothIn').value,
+    joints: false, clearance_mm: +$('clearIn').value, mode: ['flat', 'anchors', 'planes'].includes(cm) ? cm : 'smooth', labels_are_anchors: byAnchors, smooth_mm: isNaN(+$('smoothIn').value) ? 3 : +$('smoothIn').value,
     flat_tol: +$('flatTol').value, anchor: Array.from(S.anchorOf) };
-  $('printBtn').disabled = true; busy('Building solid parts and joints… (about 10 s)');
+  $('printBtn').disabled = true; busy('Filling solid parts… (about 10 s)');
   try {
     const r = await fetch('/api/print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
     clearPrint();
     S.printByAnchors = byAnchors;
-    S.print = await r.json();
-    await loadPrintPreview();
+    S.print = await r.json(); S.kit = S.print;
+    await loadPrintPreview(S.print.token);
     S.showSolid = true; if (S.view === 'anchors') setView('parts');
-    renderPrint();
+    renderPrint(); renderKit(); updateSteps();
     status(`Built ${S.print.parts.length} solid parts in ${S.print.seconds} s`);
   } catch (e) { toast('Could not build the print kit: ' + e.message, { kind: 'error' }); }
   finally { $('printBtn').disabled = false; busy(''); }
 }
-async function loadPrintPreview() {
-  const buf = await (await fetch(`/api/print/${S.print.token}/preview`)).arrayBuffer();
+async function loadPrintPreview(token) {
+  if (printObj) { scene.remove(printObj); printObj.geometry.dispose(); printObj = null; }
+  const buf = await (await fetch(`/api/print/${token}/preview`)).arrayBuffer();
   const [nV, nF] = new Uint32Array(buf, 0, 2);
   const V = new Float32Array(buf, 8, nV * 3), F = new Uint32Array(buf, 8 + nV * 12, nF * 3);
   const P = new Uint8Array(buf, 8 + nV * 12 + nF * 12, nF);
@@ -843,7 +852,7 @@ async function loadPrintPreview() {
   g.setIndex(new THREE.BufferAttribute(F.slice(), 1));
   g.computeVertexNormals();
   printObj = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, flatShading: true }));
-  printObj.visible = false; printObj.userData = { V0: V.slice(), part };
+  printObj.visible = S.showSolid; printObj.userData = { V0: V.slice(), part };
   scene.add(printObj); explodePrint();
 }
 function explodePrint() {
@@ -864,7 +873,7 @@ function renderPrint() {
   const vol = R.parts.reduce((t, p) => t + p.volume_cm3, 0);
   el.innerHTML = `
     <div class="headline ${open ? 'warn' : 'ok'}"><svg><use href="#i-${open ? 'warn' : 'check'}"/></svg>
-      <div><b>${R.parts.length} solid parts${$('jointChk').checked ? `, ${ok.length} joints` : ''}</b>
+      <div><b>${R.parts.length} solid parts</b>
       <span>${open ? `${open} part(s) not fully closed: check them in your slicer.` : 'Every part is closed and ready for a slicer.'}
       ${multi.length ? ` Part ${multi.map(p => p.part).join(', ')} prints in ${multi.map(p => p.pieces).join('/')} pieces.` : ''}
       ${R.flat_joints != null ? ` ${R.flat_joints} of ${R.flat_joints + R.curved_joints} joints flat; the rest follow the anchor border.` : ''}</span></div></div>
@@ -873,17 +882,54 @@ function renderPrint() {
       <div><b>${Math.round(vol)}</b><span>cm³ material</span></div>
       <div><b>${R.parts.filter(p => p.pieces === 1).length}/${R.parts.length}</b><span>parts in one piece</span></div></div>
     <label class="check"><input type="checkbox" id="solidChk" ${S.showSolid ? 'checked' : ''}> Show solid parts in the Parts view</label>
-    <div class="dl">
-      <a class="btn" href="/api/print/${R.token}/kit.zip" download><svg class="ic"><use href="#i-download"/></svg>STL (.zip)</a>
-      <a class="btn" href="/api/print/${R.token}/kit.3mf" download><svg class="ic"><use href="#i-download"/></svg>3MF</a>
-    </div>
-    ${R.joints.length ? `<details class="more"><summary>Joints (${ok.length} of ${ok.length + skipped.length} contacts)</summary><ul class="jl">
-      ${ok.map(j => `<li><span>Part ${j.peg_on} → ${j.socket_in}</span><span class="muted">peg ⌀${j.diameter_mm} mm</span></li>`).join('')}
-      ${skipped.map(j => `<li><span>Parts ${j.pair[0]} / ${j.pair[1]}</span><span class="muted">${esc(j.why)}</span></li>`).join('')}
-    </ul></details>` : ''}`;
+    <div class="next" style="margin-top:8px"><span></span><button class="btn primary" data-goto2="joints">Add joints →</button></div>`;
+  el.querySelector('[data-goto2]').onclick = () => setStep('joints');
   $('solidChk').onchange = e => { S.showSolid = e.target.checked; if (S.showSolid && S.view === 'anchors') setView('parts'); };
 }
 $('printBtn').onclick = makePrint;
+
+// ---------------------------------------------------------------- joints and kit export
+async function makePegs() {
+  if (!S.print) return toast('Fill the solid parts first', { action: { label: 'Go to Fill', fn: () => setStep('fill') } });
+  $('pegBtn').disabled = true; busy('Adding pegs and sockets…');
+  try {
+    const r = await fetch(`/api/print/${S.print.token}/pegs`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clearance_mm: +$('clearIn').value }) });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    S.kit = await r.json();
+    await loadPrintPreview(S.kit.token);
+    S.showSolid = true; if (S.view === 'anchors') setView('parts');
+    const ok = S.kit.joints.filter(j => j.ok).length;
+    status(`Added ${ok} pegs in ${S.kit.seconds} s`);
+  } catch (e) { toast('Could not add pegs: ' + e.message, { kind: 'error' }); }
+  finally { $('pegBtn').disabled = false; busy(''); renderKit(); updateSteps(); }
+}
+async function noPegs() {
+  if (!S.print) return toast('Fill the solid parts first', { action: { label: 'Go to Fill', fn: () => setStep('fill') } });
+  if (S.kit !== S.print) { S.kit = S.print; await loadPrintPreview(S.kit.token); }
+  renderKit(); updateSteps(); toast('No joints: the parts are glued together');
+}
+function renderKit() {
+  const jr = $('jointResult'), dl = $('kitDl');
+  if (!jr) return;
+  const K = S.kit;
+  if (!S.print) { jr.innerHTML = '<p class="muted">Fill the solid parts first.</p>'; dl.innerHTML = '<p class="muted">Fill the solid parts first.</p>'; return; }
+  const ok = K.joints.filter(j => j.ok), skipped = K.joints.filter(j => !j.ok && j.pair);
+  jr.innerHTML = K === S.print ? '<p class="muted">No joints yet: the parts will be glued.</p>' : `
+    <div class="headline ok"><svg><use href="#i-check"/></svg><div><b>${ok.length} pegs</b>
+      <span>${new Set(ok.map(j => j.pair.join('-'))).size} of ${new Set(K.joints.map(j => j.pair.join('-'))).size} touching pairs joined; fit ${$('clearIn').selectedOptions[0].text.toLowerCase()}.</span></div></div>
+    <details class="more" open><summary>Pegs</summary><ul class="jl">
+      ${ok.map(j => `<li><span>Part ${j.peg_on} → ${j.socket_in}</span><span class="muted">⌀${j.diameter_mm} × ${j.depth_mm} mm</span></li>`).join('')}
+      ${skipped.map(j => `<li><span>Parts ${j.pair[0]} / ${j.pair[1]}</span><span class="muted">${esc(j.why)}</span></li>`).join('')}
+    </ul></details>`;
+  dl.innerHTML = `<p class="hint" style="margin-top:0">${K.parts.length} solid parts, ${K.height_mm} mm tall, ${K === S.print ? 'no joints (glue)' : ok.length + ' pegs'}.</p>
+    <div class="dl">
+      <a class="btn" href="/api/print/${K.token}/kit.zip" download><svg class="ic"><use href="#i-download"/></svg>STL (.zip)</a>
+      <a class="btn" href="/api/print/${K.token}/kit.3mf" download><svg class="ic"><use href="#i-download"/></svg>3MF</a>
+    </div>`;
+}
+$('pegBtn').onclick = makePegs;
+$('pegOff').onclick = noPegs;
 
 // ---------------------------------------------------------------- camera presets & figure tools
 function presetCamera(dir) {
