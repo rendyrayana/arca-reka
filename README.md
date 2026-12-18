@@ -2,9 +2,7 @@
 
 > From 3D scan to anchor-safe print kit. A tool that splits scanned heritage artifacts into printable parts without cutting through the features that matter, then fills them as solids and adds peg joints.
 
-<!-- demo video: drag ARCA-REKA/docs/media/arca-reka-demo.mp4 into this README on GitHub to get a user-attachments link -->
-
-[▶ Demo video](ARCA-REKA/docs/media/arca-reka-demo.mp4)
+<!-- demo video: edit this README on GitHub and drag the MP4 here; GitHub turns it into a user-attachments link -->
 
 **[Project Page](https://rendyrayana.my.id/arca-reka/)** · [Rendy Rayana](https://rendyrayana.my.id)
 
