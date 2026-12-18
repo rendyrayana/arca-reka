@@ -30,7 +30,7 @@ except ImportError:  # joints need manifold3d; capping does not
 @dataclass
 class PrintSettings:
     height_mm: float = 200.0     # model height (Y extent) after scaling
-    joints: bool = True
+    joints: bool = False
     clearance_mm: float = 0.2    # socket radius and depth minus peg
     wall_mm: float = 1.2         # minimum material around a socket
     up_axis: int = 1

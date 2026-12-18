@@ -276,7 +276,7 @@ class PrintReq(BaseModel):
     mesh: str
     labels: list[int]
     height_mm: float = 200.0
-    joints: bool = True
+    joints: bool = False
     clearance_mm: float = 0.2
     smooth_mm: float = 3.0
     anchor: list[int] | None = None     # anchor id per face (-1 none): cuts stay exact next to anchors
