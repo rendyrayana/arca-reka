@@ -2,7 +2,9 @@
 
 > From 3D scan to anchor-safe print kit. A tool that splits scanned heritage artifacts into printable parts without cutting through the features that matter, then fills them as solids and adds peg joints.
 
-<!-- demo video: drag docs/media/arca-reka-demo.mp4 into this README on GitHub to get a user-attachments link -->
+<!-- demo video: drag ARCA-REKA/docs/media/arca-reka-demo.mp4 into this README on GitHub to get a user-attachments link -->
+
+[▶ Demo video](ARCA-REKA/docs/media/arca-reka-demo.mp4)
 
 **[Project Page](https://rendyrayana.my.id/arca-reka/)** · [Rendy Rayana](https://rendyrayana.my.id)
 
@@ -43,7 +45,7 @@ python3.13 -m venv .venv
 ARCA_DATA=/path/to/data .venv/bin/python -m uvicorn arca.api:app --app-dir backend --port 8765
 ```
 
-Open `http://localhost:8765`. `ARCA_DATA` is a folder with a `Model/` subfolder of `.obj` scans.
+Open `http://localhost:8765`. Developer notes are in [ARCA-REKA/docs/DEVELOPMENT.md](ARCA-REKA/docs/DEVELOPMENT.md). `ARCA_DATA` is a folder with a `Model/` subfolder of `.obj` scans.
 
 ## Tech Stack
 
