@@ -691,6 +691,20 @@ $('clearAll').onclick = () => {
   pushUndo(); S.anchors = []; S.anchorOf.fill(-1); S.active = -1; anchorsChanged();
   toast('Removed all anchors', { action: { label: 'Undo', fn: () => restore(S.undo, S.redo) } });
 };
+$('fillBtn').onclick = async () => {
+  if (!S.anchors.length) return toast('Paint at least one anchor first');
+  $('fillBtn').disabled = true;
+  try {
+    const r = await fetch('/api/anchors/clean', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mesh: S.mesh, anchor: Array.from(S.anchorOf) }) });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const d = await r.json();
+    pushUndo(); S.anchorOf = Int32Array.from(d.anchor); anchorsChanged();
+    toast(`Whole model covered: ${d.faces_filled.toLocaleString()} faces filled, ${d.specks_cleared.toLocaleString()} speck faces cleared`,
+      { action: { label: 'Undo', fn: () => restore(S.undo, S.redo) }, ms: 6000 });
+  } catch (e) { toast('Could not clean anchors: ' + e.message, { kind: 'error' }); }
+  finally { $('fillBtn').disabled = false; }
+};
 $('timerReset').onclick = () => {
   const old = S.paintSeconds; S.paintSeconds = 0; renderTimer(); scheduleSave();
   toast('Painting timer reset', { action: { label: 'Undo', fn: () => { S.paintSeconds = old; renderTimer(); scheduleSave(); } } });

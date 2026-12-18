@@ -272,6 +272,22 @@ from . import printing as pr
 PRINT_KITS: "OrderedDict[str, dict]" = OrderedDict()   # last few builds, in memory
 
 
+class CleanReq(BaseModel):
+    mesh: str
+    anchor: list[int]
+    fill: bool = True
+
+
+@app.post("/api/anchors/clean")
+def anchors_clean(req: CleanReq):
+    from .anchorfill import clean_anchors
+    m, _ = get_mesh(req.mesh)
+    if len(req.anchor) != len(m.faces):
+        raise HTTPException(400, "anchor must have one entry per face")
+    a, rep = clean_anchors(m, np.asarray(req.anchor), fill=req.fill)
+    return {"anchor": a.tolist(), **rep}
+
+
 class PrintReq(BaseModel):
     mesh: str
     labels: list[int]
