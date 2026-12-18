@@ -185,7 +185,7 @@ def flat_parts(mesh: trimesh.Trimesh, labels: np.ndarray, st: PrintSettings, anc
                      "size_mm": [round(float(x), 1) for x in m.extents]})
     fit = _fit_report(lab, piece_of, anc, A)
     return parts, {"mode": "flat", "scale_mm_per_unit": scale, "height_mm": st.height_mm,
-                   "parts": info, "joints": [], "cuts": cuts, "fit": fit, "_piece_of": piece_of}
+                   "parts": info, "joints": [], "cuts": cuts, "fit": fit}
 
 
 def _assign_faces(pieces, C, F, V):
