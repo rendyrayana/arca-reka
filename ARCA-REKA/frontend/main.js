@@ -793,7 +793,7 @@ async function makePrint() {
   if (!S.labels) return toast('Segment first', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
   if (S.stale) toast('Anchors changed since the last segmentation: the kit uses the last result');
   const body = { mesh: S.mesh, labels: Array.from(S.labels), height_mm: +$('printH').value,
-    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value, smooth_mm: +$('smoothIn').value,
+    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value, mode: $('smoothIn').value === 'flat' ? 'flat' : 'smooth', smooth_mm: $('smoothIn').value === 'flat' ? 3 : +$('smoothIn').value,
     anchor: Array.from(S.anchorOf) };
   $('printBtn').disabled = true; busy('Building solid parts and joints… (about 10 s)');
   try {

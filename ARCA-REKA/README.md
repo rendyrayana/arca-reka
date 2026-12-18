@@ -93,6 +93,8 @@ the timer show an **Undo** toast instead of a confirmation dialog. Press **?** f
 
 ## 3D print kit
 
+**Cuts: Flat (default).** `backend/arca/flatcut.py` cuts the closed solid with planes, one at a time. Each plane is fitted to the boundary between two segmented parts, then tilted (up to 40°) and shifted to minimise segmentation mismatch plus 6× the anchor area it cuts; each side must keep at least one whole segmented part. A piece is left whole when no cut stays under 5% anchor cut and 12% mismatch, so the kit can have fewer than K parts. Every cut face is flat, so parts glue flush and slide apart along the plane normal. Barong, K=13, eval anchors: 11 parts in about 9 s, ARI 0.78 against the segmentation, 6.1% of anchor area cut. The older smooth mode below is still available under Cuts.
+
 *Review & export → 3D print* turns the segmentation into parts you can print and assemble.
 
 - **Solid parts.** The segmentation labels the surface, so the inside has to be split too. The scan

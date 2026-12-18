@@ -279,6 +279,7 @@ class PrintReq(BaseModel):
     joints: bool = False
     clearance_mm: float = 0.2
     smooth_mm: float = 3.0
+    mode: str = "flat"                  # flat: planar cuts; smooth: cuts follow the segmentation
     anchor: list[int] | None = None     # anchor id per face (-1 none): cuts stay exact next to anchors
 
 
@@ -295,7 +296,11 @@ def build_print(req: PrintReq):
     t = time.time()
     try:
         A = np.asarray(req.anchor) if req.anchor is not None and len(req.anchor) == len(L) else None
-        parts, report = pr.build_parts(m, L, st, A)
+        if req.mode == "flat":
+            from .flatcut import flat_parts
+            parts, report = flat_parts(m, L, st, A)
+        else:
+            parts, report = pr.build_parts(m, L, st, A)
     except RuntimeError as e:
         raise HTTPException(422, str(e))
     report["seconds"] = round(time.time() - t, 1)
