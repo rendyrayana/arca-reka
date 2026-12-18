@@ -150,7 +150,7 @@
         <div class="row" id="flatRow">
           <label for="flatTol">Flatness</label>
           <select id="flatTol" title="How much of an anchor's edge a flat cut may take. Joints that would need more stay curved along the anchor border.">
-            <option value="0.01">Keep anchors (fewest flat)</option><option value="0.03" selected>Balanced</option><option value="1">All flat (cuts anchor edges)</option>
+            <option value="0.01">Strict (anchors first)</option><option value="0.03" selected>Balanced</option><option value="0.06">More flat</option>
           </select>
         </div>
         <button id="printBtn" class="btn primary block">Make printable parts</button>

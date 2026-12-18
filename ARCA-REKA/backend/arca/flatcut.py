@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 import trimesh
 from scipy.spatial import cKDTree
+import manifold3d as mf
 
 from .printing import PrintSettings, Part, cap_part, _to_manifold, _from_manifold, mf
 
@@ -17,6 +18,7 @@ W_ISLAND = 0.04       # cost of each extra piece a cut makes on one side
 MAX_ANCHOR_CUT = 0.05  # a cut may not cut more than this share of the piece's anchor area
 MAX_MISMATCH = 0.12
 ANCHOR_TOL = 0.03    # a plane may graze at most 1% of any one anchor (its border strip)
+MIN_SLAB_MM = 2.0   # flat cuts may not move slabs thinner than this between parts
 TINY = 0.004          # bits smaller than this share of the model are given to a neighbour
 
 
@@ -312,30 +314,67 @@ def flat_from_anchors(mesh: trimesh.Trimesh, anchor: np.ndarray, st: PrintSettin
         cost = np.minimum(c1, c2)
         j = int(np.argmin(cost))
         info = {"pair": [a + 1, b + 1], "flat": False, "anchor_cut_pct": round(100 * float(cost[j]), 2)}
-        if cost[j] <= tol:
+        # the plane only acts near this joint: a box around the joint's border loop, plus a margin
+        pad = 0.15 * float(np.ptp(pts, 0).max()) + 3.0 / scale
+        R = mf.Manifold.cube((np.ptp(pts, 0) + 2 * pad).tolist()).translate((pts.min(0) - pad).tolist())
+        Ua, Ub = E[a] ^ R, E[b] ^ R
+        U = Ua + Ub; uv = max(U.volume(), 1e-15)
+        thin = MIN_SLAB_MM / scale
+        for j in np.argsort(cost)[:12]:                    # best planes first; skip any that leave fins
+            if cost[j] > tol:
+                break
             n, d = cand[j]
             if c2[j] < c1[j]:
                 n, d = -n, -d                              # make "above" the side of a
-            U = E[a] + E[b]
             hi, lo_ = U.split_by_plane(n.tolist(), d)
-            pa = [c for c in hi.decompose() if c.volume() > 1e-9]
-            pb = [c for c in lo_.decompose() if c.volume() > 1e-9]
-            big = lambda P: sum(1 for c in P if c.volume() > 0.02 * U.volume())
-            if big(pa) == 1 and big(pb) == 1:
-                # stray bits on the wrong side go back to their own part's main piece
-                ia = int(np.argmax([c.volume() for c in pa])); ib = int(np.argmax([c.volume() for c in pb]))
-                ma, mb = pa[ia], pb[ib]
-                for i, c in enumerate(pa):
-                    if i != ia:
-                        mb = mb + c
-                for i, c in enumerate(pb):
-                    if i != ib:
-                        ma = ma + c
-                E[a], E[b] = ma, mb
-                info["flat"] = True
+            pa = [c for c in hi.decompose() if c.volume() > 1e-9 * uv]
+            pb = [c for c in lo_.decompose() if c.volume() > 1e-9 * uv]
+            if not pa or not pb:
+                continue
+            ia = int(np.argmax([c.volume() for c in pa])); ib = int(np.argmax([c.volume() for c in pb]))
+            # stray bits: only crumbs may change sides, never real chunks
+            if any(c.volume() > 0.002 * uv for i, c in enumerate(pa) if i != ia) or \
+               any(c.volume() > 0.002 * uv for i, c in enumerate(pb) if i != ib):
+                continue
+            ra, rb = pa[ia], pb[ib]
+            for i, c in enumerate(pa):
+                if i != ia:
+                    rb = rb + c
+            for i, c in enumerate(pb):
+                if i != ib:
+                    ra = ra + c
+            # material that changes hands must be a real block, not a thin fin or wedge
+            moved = [c for D in (ra - Ua, rb - Ub) for c in D.decompose() if c.volume() > 1e-6 * uv]
+            if any(2 * c.volume() / max(c.surface_area(), 1e-15) < thin / 2 for c in moved):
+                continue
+            ma, mb = (E[a] - R) + ra, (E[b] - R) + rb
+            if sum(1 for c in ma.decompose() if c.volume() > 0.002 * uv) != 1 or \
+               sum(1 for c in mb.decompose() if c.volume() > 0.002 * uv) != 1:
+                continue
+            E[a], E[b] = ma, mb
+            info.update(flat=True, anchor_cut_pct=round(100 * float(cost[j]), 2))
+            break
         joints.append(info)
         if log:
             log(f"joint {a + 1}/{b + 1}: {'flat' if info['flat'] else 'curved'} (best plane cuts {info['anchor_cut_pct']}%)")
+    # loose crumbs (a part's smaller islands) join the neighbouring part they sit closest to
+    for k in list(E):
+        comps = sorted(E[k].decompose(), key=lambda c: -c.volume())
+        if len(comps) < 2:
+            continue
+        E[k] = comps[0]
+        for c in comps[1:]:
+            cv = np.asarray(c.to_mesh().vert_properties)[:, :3]
+            best, bd = None, np.inf
+            for o in E:
+                if o == k:
+                    continue
+                ov = np.asarray(E[o].to_mesh().vert_properties)[:, :3]
+                dd = cKDTree(ov).query(cv)[0].min()
+                if dd < bd:
+                    best, bd = o, dd
+            if best is not None:
+                E[best] = E[best] + c
     parts = []
     for k in sorted(E):
         m = _from_manifold(E[k]); m.apply_translation(-lo0); m.apply_scale(scale)
