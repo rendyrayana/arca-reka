@@ -221,3 +221,14 @@ input.num { width: 72px; padding: 5px 8px; border: 1px solid var(--line); border
 #printResult .jl li, #jointResult .jl li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
 #jointResult .jl li .muted, #printResult .jl li .muted { text-align: right; }
 #printResult a.btn, #kitDl a.btn { text-decoration: none; color: inherit; justify-content: center; }
+
+/* view bar: how the model is shown (steps 2-5), floating at the top of the editor */
+#viewBar { top: 12px; left: 0; right: 0; margin: 0 auto; width: max-content; display: flex; align-items: center; gap: 10px; padding: 4px 10px 4px 4px;
+  background: rgba(255,255,255,.95); border: 1px solid var(--line); border-radius: 11px; box-shadow: var(--shadow); zoom: var(--ui); white-space: nowrap; }
+#viewBar .seg { background: #efebe5; }
+#viewBar .seg button { padding: 4px 10px; font-size: 12px; }
+#viewBar label.vb-slider { flex: none; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+#viewBar input[type=range] { width: 84px; }
+#viewBar .val { font-size: 11px; color: var(--muted); min-width: 34px; font-variant-numeric: tabular-nums; }
+.pane-title { top: 60px; }
+body.figure #viewBar { display: none !important; }

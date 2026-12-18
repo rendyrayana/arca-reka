@@ -553,10 +553,12 @@ function paneTitles() {
   return { a: `Anchors (${nA})`, b: `Parts (K = ${K})` };
 }
 function renderPaneLabels() {
-  const t = paneTitles(), split = S.view === 'split' && S.labels, show = S.step !== 'mark' || S.labels;
-  $('paneA').textContent = S.view === 'parts' && S.labels ? t.b : t.a;
+  const t = paneTitles(), split = S.view === 'split' && (S.labels || S.print), show = S.step !== 'mark' || S.labels;
+  const solid = S.showSolid && S.print && S.view !== 'anchors';
+  const tb = solid ? `Solid parts (${S.kit ? S.kit.parts.length : S.print.parts.length})` : t.b;
+  $('paneA').textContent = S.view === 'parts' && (S.labels || solid) ? tb : t.a;
   $('paneA').hidden = S.step === 'mark';
-  $('paneB').textContent = t.b; $('paneB').hidden = !split || !show;
+  $('paneB').textContent = tb; $('paneB').hidden = !split || !show;
 }
 
 // ---------------------------------------------------------------- steps
@@ -564,10 +566,7 @@ function setStep(st) {
   S.step = st;
   document.querySelectorAll('#steps [data-step]').forEach(b => b.classList.toggle('on', b.dataset.step === st));
   document.querySelectorAll('#panel .step').forEach(d => d.hidden = d.dataset.step !== st);
-  const cur = document.querySelector(`#panel .step[data-step="${st}"]`), sg = $('showGroup');
-  if (st === 'mark' || st === 'segment') sg.hidden = true;           // view controls live in steps 3-5
-  else { sg.hidden = false; (cur.querySelector(':scope > p.hint') || cur.querySelector('h2')).after(sg); }
-  renderKit();
+  renderKit(); renderViewBar();
   $('tools').hidden = st !== 'mark';
   if (st !== 'mark') {
     if (S.mode !== 'orbit') setMode('orbit');
@@ -582,6 +581,7 @@ function updateSteps() {
   b('segment').classList.toggle('done', !!S.labels && !S.stale);
   b('fill').classList.toggle('done', !!S.print);
   b('joints').classList.toggle('done', !!S.kit && S.kit !== S.print);
+  renderViewBar();
 }
 document.querySelectorAll('#steps [data-step]').forEach(b => b.onclick = () => setStep(b.dataset.step));
 document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => setStep(b.dataset.goto));
@@ -683,10 +683,10 @@ function exportPly() {
 function setView(v) {
   S.view = v;
   document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  recolor();
+  recolor(); renderPaneLabels();
 }
 document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => {
-  if (b.dataset.v !== 'anchors' && !S.labels) return toast('Segment first to see the parts', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
+  if (b.dataset.v !== 'anchors' && !S.labels && !S.print) return toast('Segment first to see the parts', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
   setView(b.dataset.v);
 });
 document.querySelectorAll('#tools [data-m]').forEach(b => b.onclick = () => setMode(b.dataset.m));
@@ -866,6 +866,7 @@ function explodePrint() {
   printObj.geometry.attributes.position.needsUpdate = true; printObj.geometry.computeBoundingSphere();
 }
 function renderPrint() {
+  renderViewBar(); renderPaneLabels();
   const el = $('printResult');
   if (!S.print) { el.innerHTML = ''; return; }
   const R = S.print, ok = R.joints.filter(j => j.ok), skipped = R.joints.filter(j => !j.ok && j.pair);
@@ -881,12 +882,21 @@ function renderPrint() {
       <div><b>${R.height_mm}</b><span>mm tall</span></div>
       <div><b>${Math.round(vol)}</b><span>cm³ material</span></div>
       <div><b>${R.parts.filter(p => p.pieces === 1).length}/${R.parts.length}</b><span>parts in one piece</span></div></div>
-    <label class="check"><input type="checkbox" id="solidChk" ${S.showSolid ? 'checked' : ''}> Show solid parts in the Parts view</label>
-    <div class="next" style="margin-top:8px"><span></span><button class="btn primary" data-goto2="joints">Add joints →</button></div>`;
-  el.querySelector('[data-goto2]').onclick = () => setStep('joints');
-  $('solidChk').onchange = e => { S.showSolid = e.target.checked; if (S.showSolid && S.view === 'anchors') setView('parts'); };
+`;
 }
 $('printBtn').onclick = makePrint;
+
+// view bar in the editor: what to show (steps 2-5)
+function renderViewBar() {
+  const vb = $('viewBar'); if (!vb) return;
+  vb.hidden = S.step === 'mark' || !(S.labels || S.print);
+  $('solidSeg').hidden = !S.print;
+  document.querySelectorAll('#solidSeg button').forEach(b => b.classList.toggle('on', (b.dataset.s === '1') === !!S.showSolid));
+}
+document.querySelectorAll('#solidSeg button').forEach(b => b.onclick = () => {
+  S.showSolid = b.dataset.s === '1'; if (S.showSolid && S.view === 'anchors') setView('parts');
+  renderViewBar(); renderPaneLabels(); dirty = true;
+});
 
 // ---------------------------------------------------------------- joints and kit export
 async function makePegs() {
@@ -902,7 +912,7 @@ async function makePegs() {
     const ok = S.kit.joints.filter(j => j.ok).length;
     status(`Added ${ok} pegs in ${S.kit.seconds} s`);
   } catch (e) { toast('Could not add pegs: ' + e.message, { kind: 'error' }); }
-  finally { $('pegBtn').disabled = false; busy(''); renderKit(); updateSteps(); }
+  finally { $('pegBtn').disabled = false; busy(''); renderKit(); updateSteps(); renderPaneLabels(); }
 }
 async function noPegs() {
   if (!S.print) return toast('Fill the solid parts first', { action: { label: 'Go to Fill', fn: () => setStep('fill') } });
@@ -992,3 +1002,7 @@ const sel = $('meshSel');
 sel.innerHTML = list.map(n => `<option>${esc(n)}</option>`).join('');
 if (list.length) await loadMesh(list[0]);
 window.ARCA = S;   // debugging
+
+// Flatness only matters for anchor-safe flat cuts
+function syncFlatRow() { $('flatRow').hidden = $('smoothIn').value !== 'flat'; }
+$('smoothIn').addEventListener('change', syncFlatRow); syncFlatRow();

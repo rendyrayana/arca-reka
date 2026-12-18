@@ -109,26 +109,6 @@
       <div class="next"><button class="btn ghost" data-goto="mark">← Anchors</button><button class="btn primary" data-goto="fill">Next: Fill →</button></div>
     </div>
 
-    <!-- shared view controls (moved into the current step by setStep) -->
-    <div class="group" id="showGroup" style="border-top:0;margin-top:6px">
-      <h3>Show</h3>
-      <div class="seg full" id="viewSeg">
-        <button data-v="anchors">Anchors</button>
-        <button data-v="parts">Parts</button>
-        <button data-v="split">Side by side</button>
-      </div>
-      <div class="row slider" title="Pull the parts apart">
-        <label for="explodeIn">Explode</label>
-        <input id="explodeIn" type="range" min="0" max="1.5" step="0.05" value="0">
-        <span id="explodeVal" class="val">0%</span>
-      </div>
-      <div class="row slider">
-        <label for="lineW">Outlines</label>
-        <input id="lineW" type="range" min="0" max="5" step="0.5" value="1.5">
-        <span id="lineWVal" class="val">1.5 px</span>
-      </div>
-    </div>
-
     <!-- step 3 ------------------------------------------------------------------>
     <div class="step" data-step="fill" hidden>
       <h2>Fill</h2>
@@ -235,6 +215,21 @@
       <span id="radVal" class="val"></span>
     </div>
 
+    <div id="viewBar" class="float" hidden>
+      <div class="seg" id="viewSeg">
+        <button data-v="anchors">Anchors</button>
+        <button data-v="parts">Parts</button>
+        <button data-v="split">Side by side</button>
+      </div>
+      <div class="seg" id="solidSeg" hidden title="Show the painted surface or the filled print parts">
+        <button data-s="0">Surface</button>
+        <button data-s="1">Solid</button>
+      </div>
+      <label class="vb-slider" title="Pull the parts apart">Explode
+        <input id="explodeIn" type="range" min="0" max="1.5" step="0.05" value="0"><span id="explodeVal" class="val">0%</span></label>
+      <label class="vb-slider" title="Outline width">Outlines
+        <input id="lineW" type="range" min="0" max="5" step="0.5" value="1.5"><span id="lineWVal" class="val">1.5 px</span></label>
+    </div>
     <div id="camBar" class="float">
       <button data-cam="front">Front</button><button data-cam="back">Back</button>
       <button data-cam="left">Left</button><button data-cam="right">Right</button><button data-cam="three" title="Three-quarter view">¾</button>
