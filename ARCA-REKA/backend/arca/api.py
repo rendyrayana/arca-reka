@@ -1,7 +1,7 @@
 """ARCA-REKA FastAPI server.
 
 Run:  cd backend && ../.venv/bin/python -m uvicorn arca.api:app --port 8765
-Env:  ARCA_DATA = folder with Model/ (and optional Eval/), default the JVAD Data folder.
+Env:  ARCA_DATA = folder with Model/ (and optional Eval/, Anchors/), default ARCA-REKA/data.
 """
 import base64, io, os, time
 from functools import lru_cache
@@ -21,7 +21,7 @@ from .metrics import r1, coverage
 from . import evalref as ev
 from . import backproject as bp
 
-DATA = Path(os.environ.get("ARCA_DATA", "/Users/rendyrayana/Paper 3/JVAD/Data"))
+DATA = Path(os.environ.get("ARCA_DATA", Path(__file__).resolve().parents[2] / "data"))
 FRONT = Path(__file__).resolve().parents[2] / "frontend"
 app = FastAPI(title="ARCA-REKA")
 

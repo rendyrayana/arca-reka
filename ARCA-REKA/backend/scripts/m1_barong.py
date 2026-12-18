@@ -17,7 +17,7 @@ from arca.backproject import backproject, VIEW_NAMES
 from arca.segment import anchor_guided_segment, plain_spectral, PARAMS, ALGORITHM
 from arca.metrics import evaluate, coverage
 
-DATA = Path(sys.argv[1] if len(sys.argv) > 1 else "/Users/rendyrayana/Paper 3/JVAD/Data")
+DATA = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "data")
 OUT = Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).resolve().parents[2] / "out" / "barong")
 OUT.mkdir(parents=True, exist_ok=True)
 K, MESH = 13, "Barong Clean.obj"

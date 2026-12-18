@@ -4,3 +4,5 @@ out/
 .DS_Store
 node_modules/
 docs/media/
+data/Model/*
+!data/Model/README.md
