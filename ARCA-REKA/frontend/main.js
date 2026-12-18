@@ -807,11 +807,12 @@ function clearPrint() {
 async function makePrint() {
   let painted = 0; for (const x of S.anchorOf) if (x >= 0) painted++;
   const covered = painted > 0.9 * S.nF;                 // anchors cover the model: flat cuts use them as parts
-  const byAnchors = $('smoothIn').value === 'anchors' || ($('smoothIn').value === 'flat' && covered);
+  const cm = $('smoothIn').value;
+  const byAnchors = cm === 'anchors' || ((cm === 'flat' || (cm === 'planes' && !S.labels)) && covered);
   if (!S.labels && !byAnchors) return toast('Segment first', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
   if (S.stale) toast('Anchors changed since the last segmentation: the kit uses the last result');
   const body = { mesh: S.mesh, labels: byAnchors ? Array.from(S.anchorOf, x => Math.max(x, 0)) : Array.from(S.labels), height_mm: +$('printH').value,
-    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value, mode: ['flat', 'anchors'].includes($('smoothIn').value) ? $('smoothIn').value : 'smooth', smooth_mm: isNaN(+$('smoothIn').value) ? 3 : +$('smoothIn').value,
+    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value, mode: ['flat', 'anchors', 'planes'].includes(cm) ? cm : 'smooth', labels_are_anchors: byAnchors, smooth_mm: isNaN(+$('smoothIn').value) ? 3 : +$('smoothIn').value,
     flat_tol: +$('flatTol').value, anchor: Array.from(S.anchorOf) };
   $('printBtn').disabled = true; busy('Building solid parts and joints… (about 10 s)');
   try {

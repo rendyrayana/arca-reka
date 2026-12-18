@@ -295,6 +295,7 @@ class PrintReq(BaseModel):
     joints: bool = False
     clearance_mm: float = 0.2
     smooth_mm: float = 3.0
+    labels_are_anchors: bool = False
     flat_tol: float = 0.03              # flat cuts: most of one anchor a plane may cut (share of its area)
     mode: str = "flat"                  # flat: planar cuts; smooth: cuts follow the segmentation
     anchor: list[int] | None = None     # anchor id per face (-1 none): cuts stay exact next to anchors
@@ -319,6 +320,14 @@ def build_print(req: PrintReq):
                 raise RuntimeError("paint anchors first")
             a, _ = clean_anchors(m, A)
             parts, report = pr.build_parts(m, a, st, a)
+        elif req.mode == "planes":                # whole planes straight through (may cut anchors)
+            from .flatbsp import flat_parts as bsp
+            from .anchorfill import clean_anchors
+            if A is not None and (A >= 0).mean() > 0.9 and req.labels_are_anchors:
+                a, _ = clean_anchors(m, A)
+                parts, report = bsp(m, a, st, a)
+            else:
+                parts, report = bsp(m, L, st, A)
         elif req.mode == "flat":
             from .flatcut import flat_parts, flat_from_anchors
             if A is not None and (A >= 0).mean() > 0.9:    # anchors cover the model: parts = anchors
