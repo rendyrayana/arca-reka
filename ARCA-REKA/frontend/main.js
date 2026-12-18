@@ -812,7 +812,7 @@ async function makePrint() {
   if (S.stale) toast('Anchors changed since the last segmentation: the kit uses the last result');
   const body = { mesh: S.mesh, labels: byAnchors ? Array.from(S.anchorOf, x => Math.max(x, 0)) : Array.from(S.labels), height_mm: +$('printH').value,
     joints: $('jointChk').checked, clearance_mm: +$('clearIn').value, mode: ['flat', 'anchors'].includes($('smoothIn').value) ? $('smoothIn').value : 'smooth', smooth_mm: isNaN(+$('smoothIn').value) ? 3 : +$('smoothIn').value,
-    anchor: Array.from(S.anchorOf) };
+    flat_tol: +$('flatTol').value, anchor: Array.from(S.anchorOf) };
   $('printBtn').disabled = true; busy('Building solid parts and joints… (about 10 s)');
   try {
     const r = await fetch('/api/print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -865,7 +865,8 @@ function renderPrint() {
     <div class="headline ${open ? 'warn' : 'ok'}"><svg><use href="#i-${open ? 'warn' : 'check'}"/></svg>
       <div><b>${R.parts.length} solid parts${$('jointChk').checked ? `, ${ok.length} joints` : ''}</b>
       <span>${open ? `${open} part(s) not fully closed: check them in your slicer.` : 'Every part is closed and ready for a slicer.'}
-      ${multi.length ? ` Part ${multi.map(p => p.part).join(', ')} prints in ${multi.map(p => p.pieces).join('/')} pieces.` : ''}</span></div></div>
+      ${multi.length ? ` Part ${multi.map(p => p.part).join(', ')} prints in ${multi.map(p => p.pieces).join('/')} pieces.` : ''}
+      ${R.flat_joints != null ? ` ${R.flat_joints} of ${R.flat_joints + R.curved_joints} joints flat; the rest follow the anchor border.` : ''}</span></div></div>
     <div class="stats">
       <div><b>${R.height_mm}</b><span>mm tall</span></div>
       <div><b>${Math.round(vol)}</b><span>cm³ material</span></div>

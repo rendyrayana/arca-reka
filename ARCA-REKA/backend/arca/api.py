@@ -295,6 +295,7 @@ class PrintReq(BaseModel):
     joints: bool = False
     clearance_mm: float = 0.2
     smooth_mm: float = 3.0
+    flat_tol: float = 0.03              # flat cuts: most of one anchor a plane may cut (share of its area)
     mode: str = "flat"                  # flat: planar cuts; smooth: cuts follow the segmentation
     anchor: list[int] | None = None     # anchor id per face (-1 none): cuts stay exact next to anchors
 
@@ -321,7 +322,7 @@ def build_print(req: PrintReq):
         elif req.mode == "flat":
             from .flatcut import flat_parts, flat_from_anchors
             if A is not None and (A >= 0).mean() > 0.9:    # anchors cover the model: parts = anchors
-                parts, report = flat_from_anchors(m, A, st)
+                parts, report = flat_from_anchors(m, A, st, tol=min(max(req.flat_tol, 0.0), 1.0))
             else:
                 parts, report = flat_parts(m, L, st, A)
         else:

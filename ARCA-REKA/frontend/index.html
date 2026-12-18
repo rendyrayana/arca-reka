@@ -147,6 +147,12 @@
             <option value="anchors" selected>Follow anchors (exact)</option><option value="flat">Flat (planes)</option><option value="1.5">Smooth (1.5 mm)</option><option value="3">Smoother (3 mm)</option><option value="5">Smoothest (5 mm)</option>
           </select>
         </div>
+        <div class="row" id="flatRow">
+          <label for="flatTol">Flatness</label>
+          <select id="flatTol" title="How much of an anchor's edge a flat cut may take. Joints that would need more stay curved along the anchor border.">
+            <option value="0.01">Keep anchors (fewest flat)</option><option value="0.03" selected>Balanced</option><option value="1">All flat (cuts anchor edges)</option>
+          </select>
+        </div>
         <button id="printBtn" class="btn primary block">Make printable parts</button>
         <div id="printResult"></div>
       </div>
