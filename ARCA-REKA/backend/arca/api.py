@@ -344,7 +344,7 @@ def build_print(req: PrintReq):
                          "st": st, "lo": np.asarray(m.vertices).min(0)}
     while len(PRINT_KITS) > 4:
         PRINT_KITS.popitem(last=False)
-    return {"token": token, **report}
+    return _plain({"token": token, **report})
 
 
 class PegReq(BaseModel):
@@ -376,7 +376,20 @@ def print_pegs(token: str, req: PegReq):
     PRINT_KITS[new] = {**k, "parts": parts, "report": report, "st": st}
     while len(PRINT_KITS) > 4:
         PRINT_KITS.popitem(last=False)
-    return {"token": new, **report}
+    return _plain({"token": new, **report})
+
+
+def _plain(x):
+    """numpy numbers and arrays inside a report, as plain JSON values."""
+    if isinstance(x, dict):
+        return {str(k): _plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_plain(v) for v in x]
+    if isinstance(x, np.ndarray):
+        return _plain(x.tolist())
+    if isinstance(x, np.generic):
+        return x.item()
+    return x
 
 
 def _kit(token):
