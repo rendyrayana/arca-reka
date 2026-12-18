@@ -15,6 +15,7 @@ None of this changes the segmentation or the evaluation; it only reads the label
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from dataclasses import dataclass, field
 
@@ -407,18 +408,30 @@ def _readme(stem, report, st):
     return "\n".join(lines) + "\n"
 
 
-def export_zip(parts, report, stem, st) -> bytes:
+def _slug(name):
+    """A part name safe for a file name: letters, digits, dashes."""
+    s = re.sub(r"[^A-Za-z0-9]+", "-", str(name)).strip("-").lower()
+    return s[:40]
+
+
+def _part_label(p, names):
+    n = _slug((names or {}).get(p.index + 1, ""))
+    return f"part_{p.index + 1:02d}" + (f"_{n}" if n else "")
+
+
+def export_zip(parts, report, stem, st, names=None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for p in parts:
-            z.writestr(f"{stem}_part_{p.index + 1:02d}.stl", p.mesh.export(file_type="stl"))
+            z.writestr(f"{stem}_{_part_label(p, names)}.stl", p.mesh.export(file_type="stl"))
         z.writestr("README.txt", _readme(stem, report, st))
     return buf.getvalue()
 
 
-def export_3mf(parts, stem) -> bytes:
+def export_3mf(parts, stem, names=None) -> bytes:
     scene = trimesh.Scene()
     for p in parts:
-        scene.add_geometry(p.mesh, geom_name=f"{stem}_part_{p.index + 1:02d}",
-                           node_name=f"Part {p.index + 1:02d}")
+        nm = str((names or {}).get(p.index + 1, ""))[:40]
+        scene.add_geometry(p.mesh, geom_name=f"{stem}_{_part_label(p, names)}",
+                           node_name=f"Part {p.index + 1:02d}" + (f" {nm}" if nm else ""))
     return scene.export(file_type="3mf")

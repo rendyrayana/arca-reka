@@ -10,6 +10,8 @@ import { LineMaterial } from './vendor/lines/LineMaterial.js';
 const S = {
   mesh: null, V: null, F: null, nF: 0,
   anchors: [],          // {name, color, hidden, core_rings, count}
+  pins: [],             // part names: {name, face}; labels only, never protected from cuts
+  tags: true,           // show names on the model
   anchorOf: null,       // Int32Array per face, -1 none
   active: -1,           // anchor being painted
   hover: -1,            // anchor highlighted from the list
@@ -67,6 +69,8 @@ const cursor = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48),
   new THREE.MeshBasicMaterial({ color: 0x1d1b18, depthTest: false, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
 cursor.renderOrder = 10; cursor.visible = false; scene.add(cursor);
 
+let nameCache = null, tagCache = null, anchorTags = null, nameFace = -1, tagUsed = 0;
+const tagEls = [], _v = new THREE.Vector3();
 let meshObj = null, partsObj = null, printObj = null, linesA = null, linesB = null, colA = null, colB = null, dirty = false;
 const lineMat = new LineMaterial({ vertexColors: true, linewidth: 1.5, worldUnits: false });
 function resize() {
@@ -82,6 +86,7 @@ renderer.setAnimationLoop(() => {
 // one or two viewports (side by side shares the camera, so both halves rotate together)
 function renderFrame(w = view.clientWidth, h = view.clientHeight) {
   if (!meshObj) { renderer.render(scene, camera); return; }
+  tagUsed = 0;
   const has = S.labels || (S.print && printObj);       // a kit cut from anchors needs no segmentation
   const split = S.view === 'split' && has;
   const panes = split ? [[0, w / 2, false], [w / 2, w / 2, true]] : [[0, w, !!(S.view === 'parts' && has)]];
@@ -97,8 +102,10 @@ function renderFrame(w = view.clientWidth, h = view.clientHeight) {
     lineMat.resolution.set(pw * renderer.getPixelRatio(), h * renderer.getPixelRatio());
     renderer.setViewport(x, 0, pw, h); renderer.setScissor(x, 0, pw, h);
     renderer.render(scene, camera);
+    if (w === view.clientWidth) placeTags(x, pw, h, parts, solid);
   }
   renderer.setScissorTest(false);
+  if (w === view.clientWidth) flushTags();
 }
 
 // ---------------------------------------------------------------- mesh + session loading
@@ -218,6 +225,8 @@ window.addEventListener('pagehide', () => {
 // ---------------------------------------------------------------- anchors
 function setAnchors(d) {
   S.anchors = (d.anchors || []).map(a => ({ name: a.name, color: a.color, hidden: !!a.hidden, core_rings: a.core_rings ?? null }));
+  S.pins = (d.names || []).filter(p => p && p.name && p.face >= 0 && p.face < S.nF).map(p => ({ name: String(p.name), face: p.face | 0 }));
+  renderNameList();
   S.anchorOf = new Int32Array(S.nF).fill(-1);
   (d.anchors || []).forEach((a, i) => { for (const f of a.faces) if (f >= 0 && f < S.nF) S.anchorOf[f] = i; });
   S.method = d.method || 'mesh'; S.paintSeconds = d.paint_seconds || 0; S.unseen = d.unseen_faces || null;
@@ -295,7 +304,7 @@ function markActive() {
   updateBrushBar(); scheduleSave(3000);
 }
 function updateBrushBar() {
-  const show = S.step === 'mark' && S.mode !== 'orbit';
+  const show = S.step === 'mark' && (S.mode === 'paint' || S.mode === 'erase');
   $('brushBar').hidden = !show;
   const a = S.anchors[S.active];
   $('brushSwatch').style.background = S.mode === 'erase' ? 'transparent' : (a ? a.color : 'transparent');
@@ -365,13 +374,14 @@ let painting = false;
 const el = renderer.domElement;
 el.addEventListener('pointerdown', ev => {
   if (S.mode === 'orbit' || ev.button !== 0) return;
+  if (S.mode === 'name') { const hit = pick(ev); if (hit) openNameBox(ev, hit.faceIndex); return; }
   if (S.mode === 'paint' && S.active < 0) return toast('Add an anchor first', { action: { label: '+ New anchor', fn: addAnchor } });
   const hit = pick(ev); if (!hit) return;
   painting = true; S.strokeChanged = false; pushUndo(); el.setPointerCapture(ev.pointerId);
   applyBrush(hit, S.mode === 'erase' || ev.altKey);
 });
 el.addEventListener('pointermove', ev => {
-  if (S.mode === 'orbit') return;
+  if (S.mode === 'orbit' || S.mode === 'name') return;
   const hit = pick(ev); placeCursor(hit);
   if (painting && hit) applyBrush(hit, S.mode === 'erase' || ev.altKey);
 });
@@ -421,6 +431,7 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'Escape' && !$('helpModal').hidden) toggleHelp(false);
   else if (e.key === 'b') setMode('paint');
   else if (e.key === 'e') setMode('erase');
+  else if (e.key === 'n') setMode('name');
   else if (e.key === 'v' || e.key === 'Escape') setMode('orbit');
   else if (e.key === '1') setStep('mark');
   else if (e.key === '2') setStep('segment');
@@ -546,7 +557,7 @@ function renderLegend() {
   if (!partsShown() || S.workspace !== '3d') { el.innerHTML = ''; return; }
   const K = Math.max(...S.labels) + 1;
   el.innerHTML = `<b>Parts</b>` + Array.from({ length: K }, (_, k) =>
-    `<span><i style="background:#${partColor(k).getHexString()}"></i>${k + 1}</span>`).join('');
+    `<span><i style="background:#${partColor(k).getHexString()}"></i>${esc(partName(k, false))}</span>`).join('');
 }
 function paneTitles() {
   const nA = S.anchors.filter(a => !a.hidden).length, K = S.labels ? Math.max(...S.labels) + 1 : 0;
@@ -665,6 +676,7 @@ function anchorsJson() {
   return { mesh: S.mesh, n_faces: S.nF, method: S.method, paint_seconds: Math.round(S.paintSeconds), active: S.active,
     anchors: S.anchors.map((a, i) => ({ id: i, name: a.name, color: a.color, faces: facesOf(i),
       ...(a.core_rings ? { core_rings: a.core_rings } : {}), ...(a.hidden ? { hidden: true } : {}) })),
+    names: S.pins.map(p => ({ name: p.name, face: p.face })),
     ...(S.unseen ? { unseen_faces: S.unseen } : {}) };
 }
 function exportPly() {
@@ -919,6 +931,12 @@ async function noPegs() {
   if (S.kit !== S.print) { S.kit = S.print; await loadPrintPreview(S.kit.token); }
   renderKit(); updateSteps(); toast('No joints: the parts are glued together');
 }
+// part names for the downloaded files: {"1": "Face", ...}; parts without a name keep their number
+function kitNames() {
+  const out = {}; if (!S.kit) return '';
+  for (const p of S.kit.parts) { const n = namesFor(true).get(p.part - 1); if (n) out[p.part] = partName(p.part - 1, true); }
+  return encodeURIComponent(JSON.stringify(out));
+}
 function renderKit() {
   const jr = $('jointResult'), dl = $('kitDl');
   if (!jr) return;
@@ -929,13 +947,13 @@ function renderKit() {
     <div class="headline ok"><svg><use href="#i-check"/></svg><div><b>${ok.length} pegs</b>
       <span>${new Set(ok.map(j => j.pair.join('-'))).size} of ${new Set(K.joints.map(j => j.pair.join('-'))).size} touching pairs joined; fit ${$('clearIn').selectedOptions[0].text.toLowerCase()}.</span></div></div>
     <details class="more" open><summary>Pegs</summary><ul class="jl">
-      ${ok.map(j => `<li><span>Part ${j.peg_on} → ${j.socket_in}</span><span class="muted">${j.shape && j.shape !== 'round' ? j.shape + ' ' : ''}⌀${j.diameter_mm} × ${j.depth_mm} mm</span></li>`).join('')}
-      ${skipped.map(j => `<li><span>Parts ${j.pair[0]} / ${j.pair[1]}</span><span class="muted">${esc(j.why)}</span></li>`).join('')}
+      ${ok.map(j => `<li><span>${esc(partName(j.peg_on - 1, true))} → ${esc(partName(j.socket_in - 1, true))}</span><span class="muted">${j.shape && j.shape !== 'round' ? j.shape + ' ' : ''}⌀${j.diameter_mm} × ${j.depth_mm} mm</span></li>`).join('')}
+      ${skipped.map(j => `<li><span>${esc(partName(j.pair[0] - 1, true))} / ${esc(partName(j.pair[1] - 1, true))}</span><span class="muted">${esc(j.why)}</span></li>`).join('')}
     </ul></details>`;
   dl.innerHTML = `<p class="hint" style="margin-top:0">${K.parts.length} solid parts, ${K.height_mm} mm tall, ${K === S.print ? 'no joints (glue)' : ok.length + ' pegs'}.</p>
     <div class="dl">
-      <a class="btn" href="/api/print/${K.token}/kit.zip" download><svg class="ic"><use href="#i-download"/></svg>STL (.zip)</a>
-      <a class="btn" href="/api/print/${K.token}/kit.3mf" download><svg class="ic"><use href="#i-download"/></svg>3MF</a>
+      <a class="btn" href="/api/print/${K.token}/kit.zip?names=${kitNames()}" download><svg class="ic"><use href="#i-download"/></svg>STL (.zip)</a>
+      <a class="btn" href="/api/print/${K.token}/kit.3mf?names=${kitNames()}" download><svg class="ic"><use href="#i-download"/></svg>3MF</a>
     </div>`;
 }
 $('pegBtn').onclick = makePegs;
@@ -994,6 +1012,210 @@ async function savePng(scale = 3) {
 }
 $('savePng').onclick = () => savePng(+$('pngScale').value);
 
+// ---------------------------------------------------------------- part names
+// A name is a pin on one face. After Segment, the part holding the pin takes its name; after Fill,
+// the solid part nearest the pin does. Parts without a pin fall back to the anchor they hold.
+function renderNameList() {
+  const ul = $('nameList'); if (!ul) return;
+  ul.innerHTML = S.pins.length ? '' : '<li class="empty">No names yet.</li>';
+  S.pins.forEach((p, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<svg class="ic"><use href="#i-tag"/></svg><span>${esc(p.name)}</span>
+      <button class="mini del" title="Remove"><svg><use href="#i-trash"/></svg></button>`;
+    li.querySelector('.del').onclick = e => { e.stopPropagation(); S.pins.splice(i, 1); namesChanged(); };
+    li.querySelector('span').ondblclick = () => { const n = prompt('Rename', p.name); if (n && n.trim()) { p.name = n.trim(); namesChanged(); } };
+    li.onclick = () => focusFace(p.face);
+    ul.appendChild(li);
+  });
+}
+function namesChanged() { nameCache = null; renderNameList(); renderLegend(); renderKit(); scheduleSave(); }
+function focusFace(f) {
+  const C = S.cen, p = new THREE.Vector3(C[3 * f], C[3 * f + 1], C[3 * f + 2]);
+  const d = camera.position.clone().sub(controls.target);
+  controls.target.copy(p); camera.position.copy(p).add(d); controls.update();
+}
+function openNameBox(ev, face) {
+  nameFace = face;
+  const r = view.getBoundingClientRect(), box = $('nameBox');
+  box.hidden = false;
+  box.style.left = Math.min(ev.clientX - r.left + 10, r.width - 260) + 'px';
+  box.style.top = Math.min(ev.clientY - r.top + 10, r.height - 60) + 'px';
+  $('nameIn').value = ''; $('nameIn').focus();
+}
+$('nameBox').onsubmit = e => {
+  e.preventDefault();
+  const n = $('nameIn').value.trim();
+  if (n && nameFace >= 0) { S.pins.push({ name: n, face: nameFace }); namesChanged(); }
+  $('nameBox').hidden = true; nameFace = -1;
+};
+$('nameIn').onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); $('nameBox').hidden = true; } };
+$('addName').onclick = () => { setMode('name'); toast('Click on the model where the part is'); };
+$('tagChk').onchange = e => { S.tags = e.target.checked; };
+
+// names per part id, cached until labels, kit or pins change
+function partIds(solid) {
+  return solid ? S.kit : S.labels;
+}
+function computeNames(solid) {
+  const names = new Map(), add = (k, n) => { if (k < 0) return; if (!names.has(k)) names.set(k, []); if (!names.get(k).includes(n)) names.get(k).push(n); };
+  if (solid && printObj) {
+    const { V0, part } = printObj.userData, C = S.cen;
+    for (const p of S.pins) {
+      const x = C[3 * p.face], y = C[3 * p.face + 1], z = C[3 * p.face + 2];
+      let best = Infinity, bk = -1;
+      for (let v = 0; v < part.length; v += 3) {
+        const dx = V0[3 * v] - x, dy = V0[3 * v + 1] - y, dz = V0[3 * v + 2] - z, d = dx * dx + dy * dy + dz * dz;
+        if (d < best) { best = d; bk = part[v]; }
+      }
+      add(bk, p.name);
+    }
+  } else if (S.labels) for (const p of S.pins) add(S.labels[p.face], p.name);
+  // fallback: an anchor with most of its faces in one part names it
+  const L = solid ? (S.printByAnchors ? S.anchorOf : S.labels) : S.labels;
+  if (L) {
+    const K = Math.max(...L) + 1, nA = S.anchors.length, cnt = new Int32Array(Math.max(1, K * nA));
+    for (let f = 0; f < S.nF; f++) { const a = S.anchorOf[f], l = L[f]; if (a >= 0 && l >= 0) cnt[l * nA + a]++; }
+    // every anchor names the part holding most of it, biggest anchor first
+    const order = [...S.anchors.keys()].sort((x, y) => (S.anchors[y].count || 0) - (S.anchors[x].count || 0));
+    for (const a of order) {
+      let bk = -1, bn = 0;
+      for (let k = 0; k < K; k++) if (cnt[k * nA + a] > bn) { bn = cnt[k * nA + a]; bk = k; }
+      if (bk >= 0 && bn > 0.5 * (S.anchors[a].count || 1)) add(bk, S.anchors[a].name);
+    }
+  }
+  return names;
+}
+function namesFor(solid) {
+  const key = (solid ? 'k' + (S.kit && S.kit.token) : 'l') + ':' + S.pins.length;
+  if (!nameCache || nameCache.key !== key || nameCache.labels !== S.labels) nameCache = { key, labels: S.labels, names: computeNames(solid), anchors: {} };
+  return nameCache.names;
+}
+function partName(k, solid = !!(S.showSolid && S.print)) {
+  const n = namesFor(solid).get(k);
+  if (!n) return `Part ${k + 1}`;
+  return n.length > 2 ? `${n[0]} + ${n.length - 1} more` : n.join(' + ');
+}
+
+// tag anchors: pins sit on their face; part labels on the surface point nearest the part centre
+function partTagPoints(solid) {
+  const key = (solid ? 'k' + (S.kit && S.kit.token) + ':' + (printObj ? printObj.geometry.attributes.position.version : 0) : 'l') + ':' + S.explode;
+  if (tagCache && tagCache.key === key && tagCache.labels === S.labels) return tagCache.pts;
+  // per part: points spread over its surface, the one nearest its centre first
+  let P, ids, n;
+  if (solid && printObj) { P = printObj.geometry.attributes.position.array; ids = printObj.userData.part; n = ids.length; }
+  else if (S.labels) {
+    const off = partOffsets(S.labels), C = S.cen; ids = S.labels; n = S.nF; P = new Float32Array(n * 3);
+    for (let f = 0; f < n; f++) { const k = ids[f]; P[3 * f] = C[3 * f] + (off ? off[3 * k] : 0); P[3 * f + 1] = C[3 * f + 1] + (off ? off[3 * k + 1] : 0); P[3 * f + 2] = C[3 * f + 2] + (off ? off[3 * k + 2] : 0); }
+  } else return new Map();
+  const lists = new Map();
+  for (let i = 0; i < n; i++) { let L = lists.get(ids[i]); if (!L) lists.set(ids[i], L = []); L.push(i); }
+  const pts = new Map();
+  for (const [k, L] of lists) {
+    let cx = 0, cy = 0, cz = 0; for (const i of L) { cx += P[3 * i]; cy += P[3 * i + 1]; cz += P[3 * i + 2]; }
+    cx /= L.length; cy /= L.length; cz /= L.length;
+    const d = i => (P[3 * i] - cx) ** 2 + (P[3 * i + 1] - cy) ** 2 + (P[3 * i + 2] - cz) ** 2;
+    const step = Math.max(1, Math.floor(L.length / 40)), cand = [];
+    for (let i = 0; i < L.length; i += step) cand.push(L[i]);
+    cand.sort((a, b) => d(a) - d(b));
+    pts.set(k, cand.slice(0, 24).map(i => new THREE.Vector3(P[3 * i], P[3 * i + 1], P[3 * i + 2])));
+  }
+  tagCache = { key, labels: S.labels, pts };
+  return pts;
+}
+function tagEl() {
+  let t = tagEls[tagUsed];
+  if (!t) { t = document.createElement('div'); $('tags').appendChild(t); tagEls.push(t); }
+  tagUsed++; return t;
+}
+function faceNormal(f, out = [0, 0, 0]) {
+  const V = S.V, F = S.F, a = 3 * F[3 * f], b = 3 * F[3 * f + 1], c = 3 * F[3 * f + 2];
+  const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2], wx = V[c] - V[a], wy = V[c + 1] - V[a + 1], wz = V[c + 2] - V[a + 2];
+  out[0] += uy * wz - uz * wy; out[1] += uz * wx - ux * wz; out[2] += ux * wy - uy * wx; return out;
+}
+// a label hides when its surface (a mark's mean normal, or a pin's neighbourhood) faces away
+// hidden when the scan is in the way: one ray per label, redone only after the camera settles
+const seeRay = new THREE.Raycaster(), seen = new Map();
+let seenAt = 0, seenCam = '';
+function facingAway(world, n, obj = meshObj) {
+  if (!n || !obj || !obj.visible) return false;
+  const cam = camera.position.toArray().map(x => x.toFixed(4)).join(',');
+  const key = obj.id + ':' + world.x.toFixed(5) + ',' + world.y.toFixed(5) + ',' + world.z.toFixed(5);
+  if (cam !== seenCam) { if (performance.now() - seenAt < 120 && seen.has(key)) return seen.get(key); seenCam = cam; seenAt = performance.now(); seen.clear(); }
+  if (seen.has(key)) return seen.get(key);
+  const dir = world.clone().sub(camera.position), d = dir.length();
+  seeRay.set(camera.position, dir.normalize()); seeRay.far = d + 1;
+  const hit = seeRay.intersectObject(obj, false)[0];
+  const hidden = !!hit && hit.distance < d - 0.01 * S.diag;
+  seen.set(key, hidden); return hidden;
+}
+function pinNormal(f) {
+  const n = faceNormal(f);
+  for (let k = S.nbPtr[f]; k < S.nbPtr[f + 1]; k++) { const g = S.nb[k]; faceNormal(g, n); for (let j = S.nbPtr[g]; j < S.nbPtr[g + 1]; j++) faceNormal(S.nb[j], n); }
+  return n;
+}
+function putTag(world, x0, pw, h, text, color, cls, n = null) {
+  if (facingAway(world, n)) return;
+  _v.copy(world).project(camera);
+  if (_v.z > 1 || Math.abs(_v.x) > 1.05 || Math.abs(_v.y) > 1.05) return;
+  const t = tagEl();
+  const html = `<i style="background:${color}"></i>${esc(text)}`;
+  if (t._h !== html) { t.innerHTML = html; t._h = html; }
+  t.className = 'tag ' + cls; t.hidden = false;
+  t.style.left = (x0 + (_v.x + 1) / 2 * pw).toFixed(1) + 'px';
+  t.style.top = ((1 - _v.y) / 2 * h).toFixed(1) + 'px';
+}
+function placeTags(x0, pw, h, parts, solid) {
+  if (!S.tags || S.workspace !== '3d') return;
+  if (!parts) {
+    const C = S.cen;
+    for (const [i, cand] of anchorTagPoints()) {
+      const an = S.anchors[i]; if (!an || an.hidden) continue;
+      const v = cand.find(p => !facingAway(p, true)); if (v) putTag(v, x0, pw, h, an.name, an.color, 'part');
+    }
+    for (const p of S.pins) putTag(new THREE.Vector3(C[3 * p.face], C[3 * p.face + 1], C[3 * p.face + 2]), x0, pw, h, p.name, '#1d1b18', 'pin', true);
+    return;
+  }
+  const isSolid = !!solid;
+  if (!isSolid && !S.labels) return;
+  const names = namesFor(isSolid);
+  const obj = isSolid ? printObj : partsObj;
+  for (const [k, cand] of partTagPoints(isSolid)) {
+    const n = names.get(k), v = cand.find(p => !facingAway(p, true, obj)); if (!v) continue;
+    putTag(v, x0, pw, h, n ? partName(k, isSolid) : `Part ${k + 1}`, '#' + partColor(k).getHexString(), 'part' + (n ? '' : ' faint'));
+  }
+}
+// one label per anchor, on its face nearest the anchor's centre (recomputed when anchors change)
+
+function anchorTagPoints() {
+  if (!S.anchorOf || !S.cen || !S.V || S.anchorOf.length !== S.nF) return new Map();
+  const key = S.anchors.map(a => a.count).join(',') + '|' + S.anchors.length;
+  if (anchorTags && anchorTags.key === key && anchorTags.of === S.anchorOf) return anchorTags.pts;
+  const n = S.anchors.length, C = S.cen, sum = new Float64Array(n * 4), best = new Float64Array(n).fill(Infinity), bf = new Int32Array(n).fill(-1);
+  const nrm = Array.from({ length: n }, () => [0, 0, 0]);
+  for (let f = 0; f < S.nF; f++) { const a = S.anchorOf[f]; if (a < 0) continue; faceNormal(f, nrm[a]); sum[4 * a] += C[3 * f]; sum[4 * a + 1] += C[3 * f + 1]; sum[4 * a + 2] += C[3 * f + 2]; sum[4 * a + 3]++; }
+  for (let f = 0; f < S.nF; f++) {
+    const a = S.anchorOf[f]; if (a < 0) continue; const m = sum[4 * a + 3];
+    const d = (C[3 * f] - sum[4 * a] / m) ** 2 + (C[3 * f + 1] - sum[4 * a + 1] / m) ** 2 + (C[3 * f + 2] - sum[4 * a + 2] / m) ** 2;
+    if (d < best[a]) { best[a] = d; bf[a] = f; }
+  }
+  // candidates: the face nearest the centre, then faces spread over the mark, nearest first
+  const lists = Array.from({ length: n }, () => []);
+  for (let f = 0; f < S.nF; f++) { const a = S.anchorOf[f]; if (a >= 0) lists[a].push(f); }
+  const pts = new Map();
+  for (let a = 0; a < n; a++) if (bf[a] >= 0) {
+    const L = lists[a], m = sum[4 * a + 3], cx = sum[4 * a] / m, cy = sum[4 * a + 1] / m, cz = sum[4 * a + 2] / m;
+    const step = Math.max(1, Math.floor(L.length / 24)), cand = [bf[a]];
+    for (let i = 0; i < L.length; i += step) cand.push(L[i]);
+    const d = f => (C[3 * f] - cx) ** 2 + (C[3 * f + 1] - cy) ** 2 + (C[3 * f + 2] - cz) ** 2;
+    cand.sort((x, y) => d(x) - d(y));
+    pts.set(a, cand.slice(0, 8).map(f => new THREE.Vector3(C[3 * f], C[3 * f + 1], C[3 * f + 2])));
+  }
+  anchorTags = { key, of: S.anchorOf, pts };
+  return pts;
+}
+function flushTags() { for (let i = tagUsed; i < tagEls.length; i++) tagEls[i].hidden = true; }
+
+
 // ---------------------------------------------------------------- start
 setMode('orbit');
 setStep('mark');
@@ -1007,3 +1229,4 @@ window.ARCA_VIEW = { camera, controls, scene, get mesh() { return meshObj; }, re
 // Flatness only matters for anchor-safe flat cuts
 function syncFlatRow() { $('flatRow').hidden = $('smoothIn').value !== 'flat'; }
 $('smoothIn').addEventListener('change', syncFlatRow); syncFlatRow();
+

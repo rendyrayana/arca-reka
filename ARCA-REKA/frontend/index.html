@@ -20,6 +20,7 @@
   <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6a9.6 9.6 0 0 1 1.4-.1C18 5.9 21.5 12 21.5 12a17 17 0 0 1-2.6 3.4M6.2 7.4C3.9 9.2 2.5 12 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.3-1.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2" fill="currentColor"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3-8.7 8.7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
@@ -62,6 +63,13 @@
       </div>
       <p class="lead">Mark the features that must not be cut. Each feature gets its own colour.</p>
       <ul id="anchorList"></ul>
+
+      <div class="group">
+        <div class="ph"><h3>Part names</h3><button id="addName" class="btn sm" title="Click on the model to name what is there (N)">+ Name a part</button></div>
+        <p class="hint" style="margin-top:0">Click a spot and call it Face, Body, Tail… Names are not protected from cuts: they only label the parts after Segment and Fill.</p>
+        <ul id="nameList" class="names"></ul>
+        <label class="check"><input type="checkbox" id="tagChk" checked> Show labels on the model</label>
+      </div>
 
       <div class="group">
         <h3>Paint on</h3>
@@ -222,6 +230,7 @@
       <button data-m="orbit" class="tool" title="Rotate view (V)"><svg><use href="#i-orbit"/></svg></button>
       <button data-m="paint" class="tool" title="Brush (B)"><svg><use href="#i-brush"/></svg></button>
       <button data-m="erase" class="tool" title="Eraser (E)"><svg><use href="#i-eraser"/></svg></button>
+      <button data-m="name" class="tool" title="Name a part (N)"><svg><use href="#i-tag"/></svg></button>
       <span class="sep"></span>
       <button id="undoBtn" class="tool" title="Undo (⌘/Ctrl+Z)"><svg><use href="#i-undo"/></svg></button>
       <button id="redoBtn" class="tool" title="Redo (⇧⌘/Ctrl+Z)"><svg><use href="#i-redo"/></svg></button>
@@ -255,6 +264,9 @@
       <button data-cam="left">Left</button><button data-cam="right">Right</button><button data-cam="three" title="Three-quarter view">¾</button>
     </div>
     <div id="legend" class="float"></div>
+    <div id="tags"></div>
+    <form id="nameBox" class="float" hidden><input id="nameIn" list="namePresets" placeholder="Name, e.g. Tail" autocomplete="off"><button class="btn primary sm">Add</button></form>
+    <datalist id="namePresets"><option>Face</option><option>Head</option><option>Mane</option><option>Body</option><option>Tail</option><option>Front left leg</option><option>Front right leg</option><option>Back left leg</option><option>Back right leg</option><option>Left wing</option><option>Right wing</option><option>Necklace</option><option>Left hand</option><option>Right hand</option><option>Base</option></datalist>
     <div id="emptyCard" class="float card" hidden>
       <h3>Start by marking an anchor</h3>
       <p>Anchors are the features that must stay whole: a face, a hand, a wing.</p>

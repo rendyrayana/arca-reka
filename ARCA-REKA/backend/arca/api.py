@@ -3,7 +3,7 @@
 Run:  cd backend && ../.venv/bin/python -m uvicorn arca.api:app --port 8765
 Env:  ARCA_DATA = folder with Model/ (and optional Eval/, Anchors/), default ARCA-REKA/data.
 """
-import base64, io, os, time
+import base64, io, json, os, time
 from functools import lru_cache
 from pathlib import Path
 
@@ -399,17 +399,27 @@ def _kit(token):
     return k
 
 
+def _names(names: str | None):
+    """Optional part names from the page: JSON {"1": "Face", ...}; anything malformed is ignored."""
+    if not names: return None
+    try:
+        d = json.loads(names)
+        return {int(i): str(v) for i, v in d.items()} if isinstance(d, dict) else None
+    except (ValueError, TypeError):
+        return None
+
+
 @app.get("/api/print/{token}/kit.zip")
-def print_zip(token: str):
+def print_zip(token: str, names: str | None = None):
     k = _kit(token)
-    return Response(pr.export_zip(k["parts"], k["report"], k["stem"], k["st"]), media_type="application/zip",
+    return Response(pr.export_zip(k["parts"], k["report"], k["stem"], k["st"], _names(names)), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{k["stem"]}_print_kit.zip"'})
 
 
 @app.get("/api/print/{token}/kit.3mf")
-def print_3mf(token: str):
+def print_3mf(token: str, names: str | None = None):
     k = _kit(token)
-    return Response(pr.export_3mf(k["parts"], k["stem"]), media_type="model/3mf",
+    return Response(pr.export_3mf(k["parts"], k["stem"], _names(names)), media_type="model/3mf",
                     headers={"Content-Disposition": f'attachment; filename="{k["stem"]}_print_kit.3mf"'})
 
 
