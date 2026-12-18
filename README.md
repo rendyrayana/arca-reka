@@ -35,15 +35,24 @@ ARCA-REKA (*arca*: statue; *reka*: design) turns a 3D scan of a cultural artifac
 
 ## Getting Started
 
+ARCA-REKA runs locally: a small Python server does the geometry, and the app opens in your browser.
+
 ```bash
 git clone https://github.com/rendyrayana/arca-reka
 cd arca-reka/ARCA-REKA
 python3.13 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
-ARCA_DATA=/path/to/data .venv/bin/python -m uvicorn arca.api:app --app-dir backend --port 8765
 ```
 
-Open `http://localhost:8765`. Developer notes are in [ARCA-REKA/docs/DEVELOPMENT.md](ARCA-REKA/docs/DEVELOPMENT.md). `ARCA_DATA` is a folder with a `Model/` subfolder of `.obj` scans.
+Put your scans as `.obj` files in `ARCA-REKA/data/Model/`, then start the app:
+
+```bash
+.venv/bin/python -m uvicorn arca.api:app --app-dir backend --port 8765
+```
+
+Open `http://localhost:8765` and pick a scan from the menu at the top. Your anchors are saved automatically in `ARCA-REKA/out/`. To keep scans somewhere else, set `ARCA_DATA` to a folder that has a `Model/` subfolder. On Windows, use `.venv\Scripts\python` instead of `.venv/bin/python`.
+
+Developer notes are in [ARCA-REKA/docs/DEVELOPMENT.md](ARCA-REKA/docs/DEVELOPMENT.md).
 
 ## Tech Stack
 
