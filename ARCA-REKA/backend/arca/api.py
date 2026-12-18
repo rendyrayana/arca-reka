@@ -312,7 +312,13 @@ def build_print(req: PrintReq):
     t = time.time()
     try:
         A = np.asarray(req.anchor) if req.anchor is not None and len(req.anchor) == len(L) else None
-        if req.mode == "flat":
+        if req.mode == "anchors":                 # parts = anchor regions, cut exactly on anchor borders
+            from .anchorfill import clean_anchors
+            if A is None or (A >= 0).sum() == 0:
+                raise RuntimeError("paint anchors first")
+            a, _ = clean_anchors(m, A)
+            parts, report = pr.build_parts(m, a, st, a)
+        elif req.mode == "flat":
             from .flatcut import flat_parts
             parts, report = flat_parts(m, L, st, A)
         else:

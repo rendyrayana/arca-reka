@@ -82,12 +82,13 @@ renderer.setAnimationLoop(() => {
 // one or two viewports (side by side shares the camera, so both halves rotate together)
 function renderFrame(w = view.clientWidth, h = view.clientHeight) {
   if (!meshObj) { renderer.render(scene, camera); return; }
-  const split = S.view === 'split' && S.labels;
-  const panes = split ? [[0, w / 2, false], [w / 2, w / 2, true]] : [[0, w, !!(S.view === 'parts' && S.labels)]];
+  const has = S.labels || (S.print && printObj);       // a kit cut from anchors needs no segmentation
+  const split = S.view === 'split' && has;
+  const panes = split ? [[0, w / 2, false], [w / 2, w / 2, true]] : [[0, w, !!(S.view === 'parts' && has)]];
   renderer.setScissorTest(split);
   for (const [x, pw, parts] of panes) {
     const solid = parts && S.showSolid && printObj;
-    meshObj.visible = !parts; partsObj.visible = parts && !solid;
+    meshObj.visible = !parts; if (partsObj) partsObj.visible = parts && !solid;
     if (printObj) printObj.visible = !!solid;
     if (linesA) linesA.visible = !parts;
     if (linesB) linesB.visible = parts && !solid;
@@ -465,12 +466,12 @@ function fillColors(attr, parts) {
   attr.needsUpdate = true;
 }
 // exploded view: each part moves away from the model centre along (part centroid - centre)
-function partOffsets() {
-  if (!S.labels || !S.explode) return null;
-  const K = Math.max(...S.labels) + 1, sum = new Float64Array(K * 3), n = new Float64Array(K), C = S.cen;
+function partOffsets(L = S.labels) {
+  if (!L || !S.explode) return null;
+  const K = Math.max(...L) + 1, sum = new Float64Array(K * 3), n = new Float64Array(K), C = S.cen;
   let mx = 0, my = 0, mz = 0;
   for (let f = 0; f < S.nF; f++) {
-    const l = S.labels[f]; n[l]++;
+    const l = L[f]; if (l < 0) continue; n[l]++;
     sum[3 * l] += C[3 * f]; sum[3 * l + 1] += C[3 * f + 1]; sum[3 * l + 2] += C[3 * f + 2];
     mx += C[3 * f]; my += C[3 * f + 1]; mz += C[3 * f + 2];
   }
@@ -484,7 +485,7 @@ function partOffsets() {
   return off;
 }
 function applyExplode() {
-  if (!partsObj) return;
+  if (!partsObj) { explodePrint(); return; }
   const off = partOffsets(), p = partsObj.geometry.attributes.position.array, p0 = S.pos0;
   if (!off) p.set(p0);
   else for (let f = 0; f < S.nF; f++) {
@@ -804,16 +805,18 @@ function clearPrint() {
   renderPrint();
 }
 async function makePrint() {
-  if (!S.labels) return toast('Segment first', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
+  const byAnchors = $('smoothIn').value === 'anchors';
+  if (!S.labels && !byAnchors) return toast('Segment first', { action: { label: 'Go to Segment', fn: () => setStep('segment') } });
   if (S.stale) toast('Anchors changed since the last segmentation: the kit uses the last result');
-  const body = { mesh: S.mesh, labels: Array.from(S.labels), height_mm: +$('printH').value,
-    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value, mode: $('smoothIn').value === 'flat' ? 'flat' : 'smooth', smooth_mm: $('smoothIn').value === 'flat' ? 3 : +$('smoothIn').value,
+  const body = { mesh: S.mesh, labels: byAnchors ? Array.from(S.anchorOf, x => Math.max(x, 0)) : Array.from(S.labels), height_mm: +$('printH').value,
+    joints: $('jointChk').checked, clearance_mm: +$('clearIn').value, mode: ['flat', 'anchors'].includes($('smoothIn').value) ? $('smoothIn').value : 'smooth', smooth_mm: isNaN(+$('smoothIn').value) ? 3 : +$('smoothIn').value,
     anchor: Array.from(S.anchorOf) };
   $('printBtn').disabled = true; busy('Building solid parts and joints… (about 10 s)');
   try {
     const r = await fetch('/api/print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
     clearPrint();
+    S.printByAnchors = byAnchors;
     S.print = await r.json();
     await loadPrintPreview();
     S.showSolid = true; if (S.view === 'anchors') setView('parts');
@@ -843,7 +846,7 @@ async function loadPrintPreview() {
 function explodePrint() {
   if (!printObj) return;
   const { V0, part } = printObj.userData, p = printObj.geometry.attributes.position.array;
-  const off = partOffsets();
+  const off = partOffsets(S.printByAnchors ? S.anchorOf : S.labels);   // a kit cut from anchors explodes by anchor
   if (!off) p.set(V0);
   else for (let v = 0; v < part.length; v++) {
     const l = 3 * part[v]; p[3 * v] = V0[3 * v] + off[l]; p[3 * v + 1] = V0[3 * v + 1] + off[l + 1]; p[3 * v + 2] = V0[3 * v + 2] + off[l + 2];
@@ -889,7 +892,7 @@ document.querySelectorAll('#camBar button').forEach(b => b.onclick = () => prese
 let explodeRaf = 0;
 $('explodeIn').oninput = e => {
   S.explode = +e.target.value; $('explodeVal').textContent = Math.round(S.explode * 100) + '%';
-  if (!S.labels) return;
+  if (!S.labels && !printObj) return;
   if (S.view === 'anchors') setView('parts');
   cancelAnimationFrame(explodeRaf); explodeRaf = requestAnimationFrame(applyExplode);
 };
