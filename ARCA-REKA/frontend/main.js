@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from './vendor/three-mesh-bvh.module.js';
+// fast ray picking: a bounding-volume tree instead of testing every triangle
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { setupViews } from './views.js';
 import { LineSegments2 } from './vendor/lines/LineSegments2.js';
@@ -163,6 +168,7 @@ function buildGeometry() {
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   // parts are open shells: show their inside too, so separated pieces read as solid
   const matB = mat.clone(); matB.side = THREE.DoubleSide;
+  g.computeBoundsTree({ indirect: true });   // indirect keeps face order, so faceIndex stays valid
   meshObj = new THREE.Mesh(g, mat); partsObj = new THREE.Mesh(gB, matB); partsObj.visible = false;
   scene.add(meshObj, partsObj);
   const bb = g.boundingBox;
@@ -254,7 +260,8 @@ function addAnchor() {
   S.active = S.anchors.length - 1;
   if (S.mode === 'orbit') setMode('paint');
   renderAnchorList(); scheduleSave();
-  const inp = $('anchorList').querySelectorAll('.nm')[S.active]; inp?.focus(); inp?.select();
+  const inp = $('anchorList').querySelectorAll('.nm')[S.active];
+  if (inp) { inp.readOnly = false; requestAnimationFrame(() => { inp.focus(); inp.select(); }); }
 }
 function deleteAnchor(i) {
   const name = S.anchors[i].name;
@@ -287,7 +294,7 @@ function renderAnchorList() {
     li.onmouseleave = () => { S.hover = -1; dirty = true; };
     nm.ondblclick = () => { nm.readOnly = false; nm.select(); };
     nm.onblur = () => { nm.readOnly = true; };
-    nm.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') nm.blur(); };
+    nm.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') nm.blur(); };
     nm.onchange = () => { a.name = nm.value.trim() || a.name; nm.value = a.name; updateBrushBar(); scheduleSave(); };
     li.querySelector('.sw').oninput = e => { const old = a.color; a.color = e.target.value.toUpperCase(); if (S.viewsLoaded) views.recolorPixels(old, a.color); dirty = true; updateBrushBar(); scheduleSave(); };
     li.querySelector('.foc').onclick = () => focusAnchor(i);
@@ -304,7 +311,7 @@ function markActive() {
   updateBrushBar(); scheduleSave(3000);
 }
 function updateBrushBar() {
-  const show = S.step === 'mark' && (S.mode === 'paint' || S.mode === 'erase');
+  const show = S.step === 'mark' && (S.mode === 'paint' || S.mode === 'erase' || S.mode === 'rect');
   $('brushBar').hidden = !show;
   const a = S.anchors[S.active];
   $('brushSwatch').style.background = S.mode === 'erase' ? 'transparent' : (a ? a.color : 'transparent');
@@ -333,6 +340,7 @@ function focusAnchor(i) {
 
 // ---------------------------------------------------------------- painting
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+ray.firstHitOnly = true;
 function pick(ev) {
   const r = renderer.domElement.getBoundingClientRect();
   ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
@@ -354,14 +362,27 @@ function brushFaces(hit) {
   return out;
 }
 function applyBrush(hit, erase) {
-  const fs = brushFaces(hit); let changed = 0;
+  const fs = brushFaces(hit), changed = [];
   for (const f of fs) {
     const cur = S.anchorOf[f];
     if (erase) {
-      if (cur >= 0 && (!S.protect || cur === S.active || S.active < 0)) { S.anchorOf[f] = -1; changed++; }
-    } else if (S.active >= 0 && cur !== S.active && (!S.protect || cur < 0)) { S.anchorOf[f] = S.active; changed++; }
+      if (cur >= 0 && (!S.protect || cur === S.active || S.active < 0)) { S.anchorOf[f] = -1; changed.push(f); }
+    } else if (S.active >= 0 && cur !== S.active && (!S.protect || cur < 0)) { S.anchorOf[f] = S.active; changed.push(f); }
   }
-  if (changed) { dirty = true; S.strokeChanged = true; }
+  if (changed.length) { paintColors(changed); S.strokeChanged = true; }
+}
+// during a stroke: recolour only the faces that changed (outlines and counts update when the stroke ends)
+function paintColors(fs) {
+  const col = colA.array, cache = new Map();
+  for (const f of fs) {
+    const a = S.anchorOf[f]; let c = BASE;
+    if (a >= 0 && !S.anchors[a].hidden) {
+      c = cache.get(a);
+      if (!c) { c = new THREE.Color(S.anchors[a].color).lerp(BASE, 0.15); cache.set(a, c); }
+    }
+    for (let k = 9 * f; k < 9 * f + 9; k += 3) { col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b; }
+  }
+  colA.needsUpdate = true;
 }
 function placeCursor(hit) {
   if (!hit) { cursor.visible = false; return; }
@@ -372,7 +393,34 @@ function placeCursor(hit) {
 }
 let painting = false;
 const el = renderer.domElement;
+// rectangle tool: paint every face you can see inside a screen rectangle (alt = erase)
+let rect = null; const rectDiv = document.createElement('div');
+rectDiv.style.cssText = 'position:fixed;border:1.5px dashed #1d1b18;background:rgba(29,27,24,.08);pointer-events:none;display:none;z-index:50';
+document.body.appendChild(rectDiv);
+function drawRect(ev) {
+  const x0 = Math.min(rect.x, ev.clientX), y0 = Math.min(rect.y, ev.clientY);
+  Object.assign(rectDiv.style, { left: x0 + 'px', top: y0 + 'px', width: Math.abs(ev.clientX - rect.x) + 'px', height: Math.abs(ev.clientY - rect.y) + 'px', display: 'block' });
+}
+function rectFaces(x0, y0, x1, y1) {
+  const r = renderer.domElement.getBoundingClientRect(), C = S.cen, M = meshObj.matrixWorld, v = new THREE.Vector3(), out = [];
+  const nx0 = ((x0 - r.left) / r.width) * 2 - 1, nx1 = ((x1 - r.left) / r.width) * 2 - 1;
+  const ny0 = -((y1 - r.top) / r.height) * 2 + 1, ny1 = -((y0 - r.top) / r.height) * 2 + 1;
+  const eps = S.diag * 2e-3;
+  for (let f = 0; f < S.nF; f++) {
+    v.set(C[3 * f], C[3 * f + 1], C[3 * f + 2]).applyMatrix4(M);
+    const w = v.clone().project(camera);
+    if (w.x < nx0 || w.x > nx1 || w.y < ny0 || w.y > ny1 || w.z > 1) continue;
+    ndc.set(w.x, w.y); ray.setFromCamera(ndc, camera);
+    const h = ray.intersectObject(meshObj, false)[0];
+    if (h && (h.faceIndex === f || h.point.distanceTo(v) < eps)) out.push(f);   // visible, not hidden behind
+  }
+  return out;
+}
 el.addEventListener('pointerdown', ev => {
+  if (S.mode === 'rect' && ev.button === 0) {
+    if (S.active < 0 && !ev.altKey) return toast('Add an anchor first', { action: { label: '+ New anchor', fn: addAnchor } });
+    rect = { x: ev.clientX, y: ev.clientY, erase: ev.altKey }; el.setPointerCapture(ev.pointerId); drawRect(ev); return;
+  }
   if (S.mode === 'orbit' || ev.button !== 0) return;
   if (S.mode === 'name') { const hit = pick(ev); if (hit) openNameBox(ev, hit.faceIndex); return; }
   if (S.mode === 'paint' && S.active < 0) return toast('Add an anchor first', { action: { label: '+ New anchor', fn: addAnchor } });
@@ -381,11 +429,25 @@ el.addEventListener('pointerdown', ev => {
   applyBrush(hit, S.mode === 'erase' || ev.altKey);
 });
 el.addEventListener('pointermove', ev => {
+  if (S.mode === 'rect') { if (rect) drawRect(ev); return; }
   if (S.mode === 'orbit' || S.mode === 'name') return;
   const hit = pick(ev); placeCursor(hit);
   if (painting && hit) applyBrush(hit, S.mode === 'erase' || ev.altKey);
 });
-el.addEventListener('pointerup', () => {
+el.addEventListener('pointerup', ev => {
+  if (rect) {
+    const r0 = rect; rect = null; rectDiv.style.display = 'none';
+    const x0 = Math.min(r0.x, ev.clientX), x1 = Math.max(r0.x, ev.clientX), y0 = Math.min(r0.y, ev.clientY), y1 = Math.max(r0.y, ev.clientY);
+    if (x1 - x0 < 3 || y1 - y0 < 3) return;
+    pushUndo(); const changed = [];
+    for (const f of rectFaces(x0, y0, x1, y1)) {
+      const cur = S.anchorOf[f];
+      if (r0.erase) { if (cur >= 0 && (!S.protect || cur === S.active || S.active < 0)) { S.anchorOf[f] = -1; changed.push(f); } }
+      else if (cur !== S.active && (!S.protect || cur < 0)) { S.anchorOf[f] = S.active; changed.push(f); }
+    }
+    if (changed.length) { S.redo = []; S.method = 'mesh'; anchorsChanged(); } else S.undo.pop();
+    return;
+  }
   if (!painting) return; painting = false;
   if (S.strokeChanged) { S.redo = []; S.method = 'mesh'; anchorsChanged(); }
   else S.undo.pop();
@@ -401,7 +463,7 @@ function setMode(m) {
     ? { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
     : { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
   cursor.visible = false;
-  el.style.cursor = m === 'orbit' ? 'grab' : 'crosshair';
+  el.style.cursor = m === 'orbit' ? 'grab' : 'crosshair'; rect = null; rectDiv.style.display = 'none';
   if (m !== 'orbit' && S.view !== 'anchors') setView('anchors');
   if (S.workspace === 'views') views.draw();
   if (S.timerOn && m === 'orbit' && S.mesh) scheduleSave();   // keep the painting time
@@ -431,6 +493,7 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'Escape' && !$('helpModal').hidden) toggleHelp(false);
   else if (e.key === 'b') setMode('paint');
   else if (e.key === 'e') setMode('erase');
+  else if (e.key === 'r') setMode('rect');
   else if (e.key === 'n') setMode('name');
   else if (e.key === 'v' || e.key === 'Escape') setMode('orbit');
   else if (e.key === '1') setStep('mark');
@@ -1135,12 +1198,16 @@ function faceNormal(f, out = [0, 0, 0]) {
 // a label hides when its surface (a mark's mean normal, or a pin's neighbourhood) faces away
 // hidden when the scan is in the way: one ray per label, redone only after the camera settles
 const seeRay = new THREE.Raycaster(), seen = new Map();
-let seenAt = 0, seenCam = '';
+seeRay.firstHitOnly = true;
+let seenAt = 0, seenCam = '', lastCam = '';
 function facingAway(world, n, obj = meshObj) {
   if (!n || !obj || !obj.visible) return false;
   const cam = camera.position.toArray().map(x => x.toFixed(4)).join(',');
   const key = obj.id + ':' + world.x.toFixed(5) + ',' + world.y.toFixed(5) + ',' + world.z.toFixed(5);
-  if (cam !== seenCam) { if (performance.now() - seenAt < 120 && seen.has(key)) return seen.get(key); seenCam = cam; seenAt = performance.now(); seen.clear(); }
+  const now = performance.now();
+  if (cam !== lastCam) { lastCam = cam; seenAt = now; }                 // camera moved this frame
+  if (now - seenAt < 150) return seen.has(key) ? seen.get(key) : false;  // still moving: keep last answer
+  if (cam !== seenCam) { seenCam = cam; seen.clear(); }                 // settled at a new view: recheck once
   if (seen.has(key)) return seen.get(key);
   const dir = world.clone().sub(camera.position), d = dir.length();
   seeRay.set(camera.position, dir.normalize()); seeRay.far = d + 1;

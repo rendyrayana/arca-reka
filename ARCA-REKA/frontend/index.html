@@ -12,6 +12,7 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-orbit" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 1-7.4 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3 4.5 4.6 9l4.4-1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2"/></symbol>
   <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14.5 4.5 19.5 9.5 11 18l-5-5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M6 13c-2 1-2.5 3.5-3 6 2.5-.5 5-1 6-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8.5 19.5h11M4.8 14.8l9.4-9.4a1.5 1.5 0 0 1 2.1 0l3.3 3.3a1.5 1.5 0 0 1 0 2.1l-8.3 8.3a1.5 1.5 0 0 1-1 .4H9.6a1.5 1.5 0 0 1-1-.4l-3.8-3.8a1.5 1.5 0 0 1 0-2.1zM9 10.5l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4.5 12H15a5 5 0 0 1 0 10h-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></symbol>
@@ -230,6 +231,7 @@
       <button data-m="orbit" class="tool" title="Rotate view (V)"><svg><use href="#i-orbit"/></svg></button>
       <button data-m="paint" class="tool" title="Brush (B)"><svg><use href="#i-brush"/></svg></button>
       <button data-m="erase" class="tool" title="Eraser (E)"><svg><use href="#i-eraser"/></svg></button>
+      <button data-m="rect" class="tool" title="Rectangle paint (R) — Alt-drag erases"><svg><use href="#i-rect"/></svg></button>
       <button data-m="name" class="tool" title="Name a part (N)"><svg><use href="#i-tag"/></svg></button>
       <span class="sep"></span>
       <button id="undoBtn" class="tool" title="Undo (⌘/Ctrl+Z)"><svg><use href="#i-undo"/></svg></button>
