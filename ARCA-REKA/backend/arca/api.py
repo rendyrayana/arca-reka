@@ -1,4 +1,4 @@
-"""ARCA-REKA FastAPI server.
+"""ArcaReka FastAPI server.
 
 Run:  cd backend && ../.venv/bin/python -m uvicorn arca.api:app --port 8765
 Env:  ARCA_DATA = folder with Model/ (and optional Eval/, Anchors/), default ARCA-REKA/data.
@@ -23,7 +23,7 @@ from . import backproject as bp
 
 DATA = Path(os.environ.get("ARCA_DATA", Path(__file__).resolve().parents[2] / "data"))
 FRONT = Path(__file__).resolve().parents[2] / "frontend"
-app = FastAPI(title="ARCA-REKA")
+app = FastAPI(title="ArcaReka")
 
 
 def mesh_path(name):

@@ -1,14 +1,14 @@
-# ARCA-REKA
+# ArcaReka
 
 > From 3D scan to anchor-safe print kit. A tool that splits scanned heritage artifacts into printable parts without cutting through the features that matter, then fills them as solids and adds peg joints.
 
-<!-- demo video: edit this README on GitHub and drag the MP4 here; GitHub turns it into a user-attachments link -->
+https://github.com/user-attachments/assets/600c5992-3360-4ee1-ab84-f9dfe54191f7
 
 **[Project Page](https://rendyrayana.my.id/arca-reka/)** · [Rendy Rayana](https://rendyrayana.my.id)
 
 ## Overview
 
-ARCA-REKA (*arca*: statue; *reka*: design) turns a 3D scan of a cultural artifact into a kit of parts that can be 3D-printed and reassembled. A designer or conservator first paints **anchors**, the features that must never be cut (a face, a hand, an ornament). The tool then segments the scan into K parts around those anchors, closes each part into a solid, adds peg-and-socket joints on the faces where parts meet, and exports a print-ready kit.
+ArcaReka (*arca*: statue; *reka*: design) turns a 3D scan of a cultural artifact into a kit of parts that can be 3D-printed and reassembled. A designer or conservator first paints **anchors**, the features that must never be cut (a face, a hand, an ornament). The tool then segments the scan into K parts around those anchors, closes each part into a solid, adds peg-and-socket joints on the faces where parts meet, and exports a print-ready kit.
 
 ## Workflow
 
@@ -35,7 +35,7 @@ ARCA-REKA (*arca*: statue; *reka*: design) turns a 3D scan of a cultural artifac
 
 ## Getting Started
 
-ARCA-REKA runs locally: a small Python server does the geometry, and the app opens in your browser.
+ArcaReka runs locally: a small Python server does the geometry, and the app opens in your browser.
 
 ```bash
 git clone https://github.com/rendyrayana/arca-reka

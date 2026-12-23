@@ -52,8 +52,8 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border: 1px soli
 /* ---------------------------------------------------------------- top bar */
 #top { flex: none; height: 52px; display: flex; align-items: center; gap: 18px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); zoom: var(--ui); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: .06em; font-size: 14px; white-space: nowrap; }
-.brand .word { font-weight: 750; letter-spacing: .12em; font-size: 13px; }
-.brand .word b { font-weight: 400; color: var(--muted); margin-left: .35em; }
+.brand .word { font-weight: 750; letter-spacing: .01em; font-size: 15px; }
+.brand .word b { font-weight: 400; color: var(--muted); }
 .scan { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .scan select { max-width: 200px; }
 .scan .muted { white-space: nowrap; }

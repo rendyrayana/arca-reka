@@ -1,4 +1,4 @@
-# ARCA-REKA
+# ArcaReka
 
 Anchor-guided segmentation tool. A designer marks the culturally significant features (anchors) of a
 scanned artifact. The tool then computes the K-part segmentation automatically, without cutting

@@ -391,7 +391,7 @@ def _merge_slivers(Ms, keep=0.02):
 
 def _readme(stem, report, st):
     ok = [j for j in report["joints"] if j.get("ok")]
-    lines = [f"ARCA-REKA print kit: {stem}", "",
+    lines = [f"ArcaReka print kit: {stem}", "",
              f"Model height: {st.height_mm:.0f} mm. Units: millimetres.",
              f"Parts: {len(report['parts'])}. Each part is a closed solid; print with normal infill.",
              f"Joints: {len(ok)} peg-and-socket joints, clearance {st.clearance_mm} mm." if st.joints else "Joints: none.",
